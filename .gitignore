@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+outputs/*
+!outputs/.gitkeep
+sample_data/*.tif
+sample_data/*.tiff
+*.log
+*.pt
+*.pth
+*.ckpt
