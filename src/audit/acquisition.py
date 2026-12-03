@@ -281,8 +281,10 @@ def prepare_plot(
             existing_manifest = None
     if existing_manifest is not None and existing_manifest.get("cache_key") == cache_key and not overwrite:
         prior_sources = existing_manifest.get("sources") or {}
+        # Only "ok" means a requested source does not need to run. "skipped"
+        # and "failed" requested sources must be re-run.
         requested_ok = all(
-            (prior_sources.get(SOURCE_KEYS[name]) or {}).get("status") in {"ok", "skipped"}
+            (prior_sources.get(SOURCE_KEYS[name]) or {}).get("status") == "ok"
             for name in selected
         )
         if requested_ok:
@@ -317,16 +319,26 @@ def prepare_plot(
     )
 
     source_results: dict[str, dict[str, Any]] = {}
+    source_actions: dict[str, str] = {}
     for name in SOURCE_ORDER:
         key = SOURCE_KEYS[name]
         if name not in selected:
-            source_results[key] = _source_skip("not requested")
+            # Not requested: preserve the existing manifest entry so previously
+            # acquired/fetched data is never lost. If there is no prior entry,
+            # record it as not requested.
+            prior_entry = prior_sources.get(key)
+            if prior_entry is not None:
+                source_results[key] = dict(prior_entry)
+            else:
+                source_results[key] = _source_skip("not requested")
+            source_actions[key] = "not requested"
             continue
         prior_entry = prior_sources.get(key) or {}
         if prior_entry.get("status") == "ok" and not overwrite:
             source_results[key] = dict(prior_entry)
             source_results[key]["details"] = dict(prior_entry.get("details") or {})
             source_results[key]["details"]["reused_existing_status"] = True
+            source_actions[key] = "reused"
             continue
         try:
             result = _run_source(
@@ -362,7 +374,14 @@ def prepare_plot(
                 "Source %s failed and downstream phases must degrade "
                 "gracefully: %s" % (key, result.get("error"))
             )
+        # Forward any adapter-level warnings (e.g. ERDDAP beyond-coverage).
+        for _w in result.pop("_warnings", []):
+            if _w not in warnings:
+                warnings.append(_w)
+        # Strip internal bookkeeping keys that must not reach the manifest.
+        result.pop("beyond", None)
         source_results[key] = result
+        source_actions[key] = "ran"
 
     version = get_code_version()
     manifest = {
@@ -388,12 +407,13 @@ def prepare_plot(
     write_json_atomic(paths.manifest, manifest)
     print("Audit cache complete: %s" % paths.cache_dir)
     for key in ("sentinel2", "worldcover", "hansen", "chirps", "sentinel1"):
+        action = source_actions.get(key, "not requested")
         entry = source_results.get(key, {})
         print(
-            "  %-10s %-7s items=%s%s"
+            "  %-10s %-9s items=%s%s"
             % (
                 key,
-                entry.get("status", "?"),
+                action,
                 entry.get("n_items", 0),
                 "" if not entry.get("error") else " error=%s" % entry["error"],
             )

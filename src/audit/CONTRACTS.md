@@ -253,6 +253,79 @@ Code: `schemas.new_audit_result_skeleton`, `schemas.validate_audit_result`.
 
 Example: [`examples/audit_result.example.json`](examples/audit_result.example.json).
 
+## 2.8b Rainfall CSV (`rainfall/chirps_monthly.csv`)
+
+Columns (frozen contract — do not add, rename or reorder without a schema-version bump):
+
+```
+year,month,precip_mm,n_pixels,source
+```
+
+* `year`: integer calendar year.
+* `month`: integer 1–12.
+* `precip_mm`: float, 4 decimal places; mean over the CHIRPS cells selected for
+  the plot (see below). NaN / −9999 values are excluded before averaging.
+* `n_pixels`: integer; number of valid CHIRPS cells used in the mean.
+* `source`: string; for the `erddap` method this is always
+  `"CHIRPS-2.0 monthly via NOAA ERDDAP chirps20GlobalMonthlyP05"`.
+  For `local` it is `"local:<filename>"`. For `chc_tif` it is
+  `"download:<filename>"`.
+
+Rows are sorted by `(year, month)`. Written with `lineterminator="\n"`.
+
+### CHIRPS configuration keys (additive — not cache-breaking)
+
+The three ERDDAP-specific config keys are **outside** `_ACQUISITION_FIELDS` and
+therefore do **not** change the acquisition fingerprint or the cache key:
+
+| Key | Default | In fingerprint? | Notes |
+|---|---|---|---|
+| `chirps_method` | `"erddap"` | ✗ | `"erddap"`, `"local"`, or `"chc_tif"` |
+| `chirps_erddap_url` | `"https://coastwatch.pfeg.noaa.gov/erddap/griddap/chirps20GlobalMonthlyP05"` | ✗ | griddap base URL |
+| `chirps_erddap_variable` | `"precip"` | ✗ | griddap variable name |
+
+The existing keys (`chirps_enabled`, `chirps_url_template`, `chirps_local_dir`,
+`chirps_climatology_start_year`, `chirps_climatology_end_year`) remain in the
+acquisition fingerprint and are unchanged.
+
+### ERDDAP method details dict (erddap method only)
+
+When `chirps_method == "erddap"`, the `sources.chirps.details` dict in the
+manifest includes:
+
+```json
+{
+  "method": "erddap",
+  "erddap_url": "https://coastwatch.pfeg.noaa.gov/erddap/griddap/chirps20GlobalMonthlyP05",
+  "variable": "precip",
+  "coverage_end": "2025-02-01T00:00:00Z",
+  "months_requested": 16,
+  "months_retrieved": 16,
+  "months_beyond_coverage": [],
+  "cells_used": [{"lat": 12.875, "lon": 77.625}],
+  "nearest_cell_fallback": false,
+  "retrieved_utc": "2026-01-01T00:00:00Z",
+  "missing_months": [],
+  "csv": "…/rainfall/chirps_monthly.csv"
+}
+```
+
+`months_beyond_coverage` lists `{year, month}` objects for months that fall
+after `coverage_end`; these are **not** errors and do not affect `status`.
+
+### Limitations and known constraints
+
+* **ERDDAP mirror stale after 2025-02**: `time_coverage_end = 2025-02-01T00:00:00Z`
+  as of last verified check. Months after that are silently excluded; a warning
+  is written to `manifest.warnings`:
+  `"CHIRPS rainfall unavailable after <date>; rainfall adjustment cannot cover those seasons."`
+* **CHIRPS v2 production ends after December 2026**. CHIRPS v3 is not
+  integrated in Phase 1.
+* The `chc_tif` method downloads from `data.chc.ucsb.edu`, which has been
+  observed to return HTTP 404 (older months) and HTTP 403 (recent months) for
+  automated requests. It aborts after 3 consecutive 4xx responses. Use
+  `erddap` (default) or `local` instead.
+
 ## 2.9 Acquisition manifest (`acquisition_manifest.json`)
 
 The manifest is written LAST in a cache directory. Its presence means the
@@ -309,6 +382,15 @@ Example: [`examples/acquisition_manifest.example.json`](examples/acquisition_man
   orchestration continues, and a warning is appended to the manifest. A partial
   CHIRPS month failure therefore records `status: "failed"` while keeping the
   months that did succeed in `rainfall/chirps_monthly.csv`.
+* **CHIRPS beyond-coverage months are not failures.** When `chirps_method ==
+  "erddap"`, months after `time_coverage_end` are skipped without a request.
+  They are recorded in `details.months_beyond_coverage` and a warning is added
+  to `manifest.warnings`. The source status remains `"ok"` as long as no
+  within-coverage month fails. Only within-coverage failures set
+  `status: "failed"`.
+* HTTP 4xx responses from ERDDAP trigger immediate failure (no retry). HTTP
+  5xx and network errors are retried up to 3 times with exponential backoff.
+  The `chc_tif` method aborts after 3 consecutive 4xx responses.
 * Requested sources that succeed are reused on a later run unless `overwrite`
   is set. Requested sources that failed are retried; successful sources are
   reused.

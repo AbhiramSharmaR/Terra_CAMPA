@@ -1104,5 +1104,265 @@ class CliTests(unittest.TestCase):
         self.assertNotIn("Traceback", stderr.getvalue())
 
 
+class IncrementalSourceTests(unittest.TestCase):
+    """Offline tests for incremental source acquisition across multiple runs.
+
+    Uses a fake ``_run_source`` so no network or real acquisition libraries are
+    touched. Each ``prepare_plot`` call is a separate invocation with its own
+    temp out-root, simulating successive CLI runs against the same cache key.
+    """
+
+    def _make_fake_run(self, call_log, fail_sources=None, fail_once=None):
+        """Return a fake _run_source callable.
+
+        ``fail_sources``: set of source names that always return "failed".
+        ``fail_once``: dict of source_name -> call count at which to fail once
+          (then succeed on subsequent calls).
+        """
+        fail_sources = fail_sources or set()
+        fail_once = fail_once or {}
+        counts: dict[str, int] = {}
+
+        def fake_run(name, cfg, grid, window, paths, *, overwrite, max_scenes):
+            call_log.append(name)
+            counts[name] = counts.get(name, 0) + 1
+            if name in fail_sources:
+                return {
+                    "status": "failed",
+                    "error": "%sError: fake failure" % name.capitalize(),
+                    "n_items": 0,
+                    "dir": None,
+                    "details": {},
+                }
+            if name in fail_once and counts[name] == fail_once[name]:
+                return {
+                    "status": "failed",
+                    "error": "%sError: fake failure" % name.capitalize(),
+                    "n_items": 0,
+                    "dir": None,
+                    "details": {},
+                }
+            return {
+                "status": "ok",
+                "error": None,
+                "n_items": 1,
+                "dir": str(getattr(paths, name + "_dir", None)),
+                "details": {"ran": True},
+            }
+
+        return fake_run
+
+    def _prepare(self, plot, sources, out_root, overwrite=False, fake_run=None):
+        with mock.patch.object(
+            acquisition_module, "_run_source", side_effect=fake_run
+        ):
+            return prepare_plot(
+                plot,
+                AuditConfig(),
+                sources=sources,
+                out_root=out_root,
+                overwrite=overwrite,
+            )
+
+    def _read_manifest(self, manifest_path):
+        return json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    def test_up_to_date_when_all_requested_ok(self):
+        plot = ROOT / "plots" / "_example" / "plot.json"
+        call_log = []
+        with tempfile.TemporaryDirectory() as temporary:
+            result1 = self._prepare(
+                plot, ["worldcover"], temporary,
+                fake_run=self._make_fake_run(call_log),
+            )
+            self.assertEqual(result1["status"], "complete")
+            self.assertEqual(call_log, ["worldcover"])
+
+            manifest1 = self._read_manifest(Path(result1["manifest"]))
+            self.assertEqual(manifest1["sources"]["worldcover"]["status"], "ok")
+
+            call_log.clear()
+            result2 = self._prepare(
+                plot, ["worldcover"], temporary,
+                fake_run=self._make_fake_run(call_log),
+            )
+            self.assertEqual(result2["status"], "up_to_date")
+            self.assertEqual(call_log, [])
+
+    def test_skipped_requested_source_is_rerun(self):
+        """A requested source with status "skipped" must run on the next invocation."""
+        plot = ROOT / "plots" / "_example" / "plot.json"
+        call_log = []
+        with tempfile.TemporaryDirectory() as temporary:
+            # First run: worldcover is skipped (e.g. disabled).
+            fake_run = self._make_fake_run(call_log, fail_sources=set())
+            # Force worldcover to return "skipped" on first call.
+            def skipped_first(name, cfg, grid, window, paths, *, overwrite, max_scenes):
+                call_log.append(name)
+                if name == "worldcover":
+                    return {
+                        "status": "skipped",
+                        "error": None,
+                        "n_items": 0,
+                        "dir": None,
+                        "details": {"reason": "chirps_enabled is false"},
+                    }
+                return {
+                    "status": "ok",
+                    "error": None,
+                    "n_items": 1,
+                    "dir": str(getattr(paths, name + "_dir", None)),
+                    "details": {"ran": True},
+                }
+
+            result1 = self._prepare(
+                plot, ["worldcover", "hansen"], temporary, fake_run=skipped_first
+            )
+            self.assertEqual(result1["status"], "complete")
+            manifest1 = self._read_manifest(Path(result1["manifest"]))
+            self.assertEqual(manifest1["sources"]["worldcover"]["status"], "skipped")
+            self.assertEqual(manifest1["sources"]["hansen"]["status"], "ok")
+
+            # Second run: worldcover was "skipped", so it must run again.
+            call_log.clear()
+            result2 = self._prepare(
+                plot, ["worldcover"], temporary,
+                fake_run=self._make_fake_run(call_log),
+            )
+            self.assertEqual(result2["status"], "complete")
+            self.assertEqual(call_log, ["worldcover"])
+            manifest2 = self._read_manifest(Path(result2["manifest"]))
+            self.assertEqual(manifest2["sources"]["worldcover"]["status"], "ok")
+            # Hansen was not requested, so it keeps its prior "ok" status.
+            self.assertEqual(manifest2["sources"]["hansen"]["status"], "ok")
+
+    def test_failed_source_is_rerun_on_next_invocation(self):
+        plot = ROOT / "plots" / "_example" / "plot.json"
+        call_log = []
+        fail_once = {"chirps": 1}  # fail first call, succeed second
+        with tempfile.TemporaryDirectory() as temporary:
+            # First run: chirps fails.
+            result1 = self._prepare(
+                plot, ["chirps"], temporary,
+                fake_run=self._make_fake_run(call_log, fail_once=fail_once),
+            )
+            self.assertEqual(result1["status"], "complete")
+            self.assertEqual(call_log, ["chirps"])
+            manifest1 = self._read_manifest(Path(result1["manifest"]))
+            self.assertEqual(manifest1["sources"]["chirps"]["status"], "failed")
+
+            # Second run: chirps was "failed", so it must run again.
+            call_log.clear()
+            result2 = self._prepare(
+                plot, ["chirps"], temporary,
+                fake_run=self._make_fake_run(call_log),
+            )
+            self.assertEqual(result2["status"], "complete")
+            self.assertEqual(call_log, ["chirps"])
+            manifest2 = self._read_manifest(Path(result2["manifest"]))
+            self.assertEqual(manifest2["sources"]["chirps"]["status"], "ok")
+
+    def test_incremental_runs_preserve_non_requested_sources(self):
+        plot = ROOT / "plots" / "_example" / "plot.json"
+        with tempfile.TemporaryDirectory() as temporary:
+            call_log = []
+            result1 = self._prepare(
+                plot, ["worldcover"], temporary,
+                fake_run=self._make_fake_run(call_log),
+            )
+            self.assertEqual(result1["status"], "complete")
+            self.assertEqual(call_log, ["worldcover"])
+            manifest1 = self._read_manifest(Path(result1["manifest"]))
+            self.assertEqual(manifest1["sources"]["worldcover"]["status"], "ok")
+            # Non-requested sources are recorded as "not requested" in the
+            # manifest (all five keys are always present per contract 2.9).
+            self.assertEqual(
+                manifest1["sources"]["hansen"]["status"], "skipped"
+            )
+            self.assertEqual(
+                manifest1["sources"]["hansen"]["details"]["reason"],
+                "not requested",
+            )
+
+            call_log = []
+            result2 = self._prepare(
+                plot, ["hansen"], temporary,
+                fake_run=self._make_fake_run(call_log),
+            )
+            self.assertEqual(result2["status"], "complete")
+            self.assertEqual(call_log, ["hansen"])
+            manifest2 = self._read_manifest(Path(result2["manifest"]))
+            # Hansen ran in this invocation.
+            self.assertEqual(manifest2["sources"]["hansen"]["status"], "ok")
+            # Worldcover was not requested; its prior "ok" status is preserved.
+            self.assertEqual(manifest2["sources"]["worldcover"]["status"], "ok")
+            self.assertEqual(manifest2["sources"]["worldcover"]["details"], {"ran": True})
+
+            call_log = []
+            result3 = self._prepare(
+                plot, ["chirps"], temporary,
+                fake_run=self._make_fake_run(call_log),
+            )
+            self.assertEqual(result3["status"], "complete")
+            self.assertEqual(call_log, ["chirps"])
+            manifest3 = self._read_manifest(Path(result3["manifest"]))
+            self.assertEqual(manifest3["sources"]["chirps"]["status"], "ok")
+            # Both earlier sources keep their "ok" status, untouched.
+            self.assertEqual(manifest3["sources"]["worldcover"]["status"], "ok")
+            self.assertEqual(manifest3["sources"]["hansen"]["status"], "ok")
+
+    def test_overwrite_reruns_only_requested_sources(self):
+        plot = ROOT / "plots" / "_example" / "plot.json"
+        with tempfile.TemporaryDirectory() as temporary:
+            # First run: worldcover and hansen both succeed.
+            call_log = []
+            result1 = self._prepare(
+                plot, ["worldcover", "hansen"], temporary,
+                fake_run=self._make_fake_run(call_log),
+            )
+            self.assertEqual(result1["status"], "complete")
+            self.assertEqual(sorted(call_log), ["hansen", "worldcover"])
+
+            # Second run with --overwrite on worldcover only: worldcover re-runs,
+            # hansen keeps its prior "ok" status and is not called.
+            call_log = []
+            result2 = self._prepare(
+                plot, ["worldcover"], temporary, overwrite=True,
+                fake_run=self._make_fake_run(call_log),
+            )
+            self.assertEqual(result2["status"], "complete")
+            self.assertEqual(call_log, ["worldcover"])
+            manifest2 = self._read_manifest(Path(result2["manifest"]))
+            self.assertEqual(manifest2["sources"]["worldcover"]["status"], "ok")
+            # Overwrite forced a re-run, so reused_existing_status is not set.
+            self.assertNotEqual(
+                manifest2["sources"]["worldcover"]["details"].get("reused_existing_status"),
+                True,
+            )
+            # Hansen was not requested and not overwritten; preserved as-is.
+            self.assertEqual(manifest2["sources"]["hansen"]["status"], "ok")
+
+    def test_manifest_written_atomically_as_last_step(self):
+        plot = ROOT / "plots" / "_example" / "plot.json"
+        call_log = []
+        with tempfile.TemporaryDirectory() as temporary:
+            result = self._prepare(
+                plot, ["worldcover", "chirps"], temporary,
+                fake_run=self._make_fake_run(call_log),
+            )
+            self.assertEqual(result["status"], "complete")
+            manifest_path = Path(result["manifest"])
+            self.assertTrue(manifest_path.is_file())
+            manifest = self._read_manifest(manifest_path)
+            # Both sources ran in this invocation.
+            self.assertEqual(call_log, ["worldcover", "chirps"])
+            self.assertEqual(manifest["sources"]["worldcover"]["status"], "ok")
+            self.assertEqual(manifest["sources"]["chirps"]["status"], "ok")
+            # Manifest is the last-written file: grid and mask exist before it.
+            cache_dir = manifest_path.parent
+            self.assertTrue((cache_dir / "grid.json").is_file())
+            self.assertTrue((cache_dir / "plot_mask.tif").is_file())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

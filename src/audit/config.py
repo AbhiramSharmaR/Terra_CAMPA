@@ -143,6 +143,7 @@ class AuditConfig:
     sentinel1_collection: str = "sentinel-1-rtc"
     sentinel1_polarizations: tuple[str, ...] = ("vh", "vv")
     chirps_enabled: bool = True
+    chirps_method: str = "erddap"
     chirps_url_template: str = (
         "https://data.chc.ucsb.edu/products/CHIRPS-2.0/global_monthly/tifs/"
         "chirps-v2.0.{year}.{month:02d}.tif.gz"
@@ -150,6 +151,10 @@ class AuditConfig:
     chirps_local_dir: str | None = None
     chirps_climatology_start_year: int = 2011
     chirps_climatology_end_year: int = 2020
+    chirps_erddap_url: str = (
+        "https://coastwatch.pfeg.noaa.gov/erddap/griddap/chirps20GlobalMonthlyP05"
+    )
+    chirps_erddap_variable: str = "precip"
     hansen_enabled: bool = True
     hansen_version: str = "GFC-2023-v1.11"
     hansen_base_url: str = (
@@ -262,8 +267,17 @@ class AuditConfig:
         object.__setattr__(self, "sentinel1_polarizations", pols)
         if not isinstance(self.chirps_enabled, bool):
             raise ConfigError("chirps_enabled must be a boolean.")
+        _CHIRPS_METHODS = ("erddap", "local", "chc_tif")
+        if self.chirps_method not in _CHIRPS_METHODS:
+            raise ConfigError(
+                "chirps_method must be one of: %s." % ", ".join(_CHIRPS_METHODS)
+            )
         if self.chirps_local_dir is not None and not isinstance(self.chirps_local_dir, str):
             raise ConfigError("chirps_local_dir must be null or a path string.")
+        if not isinstance(self.chirps_erddap_url, str) or not self.chirps_erddap_url:
+            raise ConfigError("chirps_erddap_url must be a non-empty string.")
+        if not isinstance(self.chirps_erddap_variable, str) or not self.chirps_erddap_variable:
+            raise ConfigError("chirps_erddap_variable must be a non-empty string.")
         start_year = _as_positive_int(self.chirps_climatology_start_year, "chirps_climatology_start_year")
         end_year = _as_positive_int(self.chirps_climatology_end_year, "chirps_climatology_end_year")
         if start_year > end_year:

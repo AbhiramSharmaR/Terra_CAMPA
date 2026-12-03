@@ -6,7 +6,7 @@ import argparse
 import statistics
 import sys
 from pathlib import Path
-from typing import Sequence
+from typing import Mapping, Sequence
 
 import rasterio
 
@@ -155,6 +155,21 @@ def inspect_plot(plot_dir: str | Path) -> int:
             print("  %s" % problem)
         return 1
     print("Grid consistency: all cached rasters share the manifest grid.")
+    sources = manifest.get("sources") or {}
+    skipped = sorted(
+        name for name, entry in sources.items()
+        if isinstance(entry, Mapping) and entry.get("status") == "skipped"
+    )
+    failed = sorted(
+        name for name, entry in sources.items()
+        if isinstance(entry, Mapping) and entry.get("status") == "failed"
+    )
+    if skipped or failed:
+        print(
+            "Note: cache is not fully complete -- skipped sources: %s; "
+            "failed sources: %s."
+            % (", ".join(skipped) or "none", ", ".join(failed) or "none")
+        )
     return 0
 
 
