@@ -1,0 +1,27 @@
+# GeoSpectra data-acquisition dependencies.
+#
+# IMPORTANT
+# ---------
+# Do NOT add torch, torchvision, terratorch, numpy or rasterio here. They are
+# already installed in the GeoSpectra environment and listing them risks pip
+# replacing the existing CUDA PyTorch build / working NumPy + Rasterio stack.
+#
+# Do NOT add exact pins that have not been verified on this machine. The
+# lower bounds below are compatible with Python 3.11 and NumPy 2.x.
+#
+# Before installing, always run the resolver check:
+#     pip install --dry-run -r requirements-data.txt
+# Then install with:
+#     pip install -r requirements-data.txt
+#
+# pystac-client / planetary-computer / odc-stac pull in pystac, odc-geo and
+# dask as transitive dependencies. dask[array] is listed explicitly because
+# the composite step relies on dask-backed xarray arrays.
+
+pystac-client>=0.8
+planetary-computer>=1.0
+odc-stac>=0.3.10
+rioxarray>=0.15
+xarray>=2024.1
+dask[array]>=2024.1
+matplotlib>=3.8

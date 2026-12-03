@@ -9,3 +9,11 @@ sample_data/*.tiff
 *.pt
 *.pth
 *.ckpt
+
+# Generated GeoSpectra data.
+# Everything under data/ is ignored except the .gitkeep placeholders that
+# keep the directory structure in git. Imagery, labels, masks and patches are
+# reproducible from the acquisition scripts and must not be committed.
+data/**
+!data/**/
+!data/**/.gitkeep
