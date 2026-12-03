@@ -25,3 +25,10 @@ rioxarray>=0.15
 xarray>=2024.1
 dask[array]>=2024.1
 matplotlib>=3.8
+
+# Audit boundary processing. geopandas and pyogrio are only needed for
+# shapefile input; GeoJSON, KML/KMZ and inline geometry use shapely/pyproj only.
+shapely>=2.0
+pyproj>=3.6
+geopandas>=0.14
+pyogrio>=0.7

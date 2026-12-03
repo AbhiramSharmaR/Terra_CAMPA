@@ -1,0 +1,3 @@
+plot_id,scene_id,datetime_utc,date,platform,mgrs_tile,region,ndvi_mean,ndvi_p10,ndvi_p50,ndvi_p90,bsi_mean,ndbi_mean,valid_fraction,n_valid_pixels,n_region_pixels
+example,S2B_43PGM_20230105_0_L2A,2023-01-05T05:02:09Z,2023-01-05,sentinel-2b,43PGM,plot,0.41,0.28,0.40,0.55,0.12,-0.08,0.97,388,400
+example,S2B_43PGM_20230105_0_L2A,2023-01-05T05:02:09Z,2023-01-05,sentinel-2b,43PGM,control,0.38,0.25,0.37,0.51,0.14,-0.05,0.94,15200,16129

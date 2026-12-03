@@ -1,0 +1,89 @@
+{
+  "schema_version": "1.0",
+  "plot_id": "example",
+  "cache_key": "9d7667fd5ce09b7ec956b871eda0d805400c9e9fe87f2f17392a2dc2b137ac3b",
+  "created_utc": "2026-01-01T00:00:00Z",
+  "code_commit": "unknown",
+  "code_dirty": null,
+  "config_hash": "5e530a86d19ba7d4b0c91a76428771b75830077853115428c885958108298352",
+  "acquisition_fingerprint": "29be8d9d3994258966619a36257c37d7bd1602944d3707814a2121532499abad",
+  "boundary_sha256": "05c912e067299a78217f3b7ffabf7cf5bed8088ab55a25ff243280e20ff56d2a",
+  "window": {
+    "start": "2022-01-01",
+    "end": "2023-04-30"
+  },
+  "grid": {
+    "epsg": 32643,
+    "transform": [
+      10.0,
+      0.0,
+      779900.0,
+      0.0,
+      -10.0,
+      1424280.0
+    ],
+    "width": 461,
+    "height": 461,
+    "resolution_m": 10.0,
+    "bounds_utm": [
+      779900.0,
+      1419670.0,
+      784510.0,
+      1424280.0
+    ]
+  },
+  "max_scenes": null,
+  "plot_mask": {
+    "all_touched": false,
+    "n_pixels": 400
+  },
+  "sources": {
+    "sentinel2": {
+      "status": "ok",
+      "error": null,
+      "n_items": 1,
+      "dir": "cache/9d7667fd5ce09b7e/s2",
+      "details": {
+        "written_scenes": 1,
+        "skipped_scenes": 0
+      }
+    },
+    "worldcover": {
+      "status": "ok",
+      "error": null,
+      "n_items": 1,
+      "dir": "cache/9d7667fd5ce09b7e/worldcover",
+      "details": {
+        "year": 2021
+      }
+    },
+    "sentinel1": {
+      "status": "skipped",
+      "error": null,
+      "n_items": 0,
+      "dir": null,
+      "details": {
+        "reason": "not requested"
+      }
+    },
+    "chirps": {
+      "status": "ok",
+      "error": null,
+      "n_items": 16,
+      "dir": "cache/9d7667fd5ce09b7e/rainfall",
+      "details": {
+        "csv": "chirps_monthly.csv"
+      }
+    },
+    "hansen": {
+      "status": "ok",
+      "error": null,
+      "n_items": 1,
+      "dir": "cache/9d7667fd5ce09b7e/hansen",
+      "details": {
+        "version": "GFC-2023-v1.11"
+      }
+    }
+  },
+  "warnings": []
+}

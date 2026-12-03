@@ -1,0 +1,40 @@
+{
+  "plot_id": "example",
+  "source_format": "geojson",
+  "source_crs": "EPSG:4326",
+  "source_sha256": "558451c180f2104bab16fc2d47f1221a38c9f18b92be6b102c391ab6f5fd922e",
+  "n_input_features": 1,
+  "n_parts": 1,
+  "geometry_was_invalid": false,
+  "repairs_applied": [],
+  "utm_epsg": 32643,
+  "area_ha": 3.9953214305715634,
+  "area_ha_utm": 4.000000000020955,
+  "area_geodesic_vs_utm_diff_pct": 0.11710120276160288,
+  "area_pixels_10m": 400.0000000020955,
+  "perimeter_m": 799.5320061103437,
+  "centroid_lonlat": [
+    77.59999999979706,
+    12.849999999432812
+  ],
+  "bbox_lonlat": [
+    77.59907005290387,
+    12.849087530441562,
+    77.60092995366274,
+    12.850912467592925
+  ],
+  "bbox_utm": [
+    782103.7805896994,
+    1421872.6256752878,
+    782303.7805897015,
+    1422072.625675288
+  ],
+  "small_plot_flag": false,
+  "small_plot_threshold_pixels": 20,
+  "pixel_statistics_supported": true,
+  "reported_area_ha": 4.0,
+  "area_discrepancy_pct": -0.11696423571091463,
+  "boundary_sha256": "05c912e067299a78217f3b7ffabf7cf5bed8088ab55a25ff243280e20ff56d2a",
+  "hash_spec": "SHA-256 over UTF-8 compact JSON (sorted keys, no whitespace, ensure_ascii) of shapely.normalize(repaired_geometry_wgs84) with every coordinate rounded to 7 decimal degrees. Normalisation removes vertex-start and ring-orientation effects; 7 decimals makes the hash invariant to sub-1e-7 degree noise while a 1e-5 degree shift changes it.",
+  "warnings": []
+}

@@ -1,0 +1,47 @@
+{
+  "schema_version": "1.0",
+  "grid_ref": "../grid.json",
+  "bands": [
+    "B02",
+    "B03",
+    "B04",
+    "B08",
+    "B11",
+    "B12"
+  ],
+  "storage": "uint16 surface reflectance x 10000, nodata 0, invalid pixels (SCL-masked) = 0, valid pixels clipped to >= 1",
+  "scl_valid_classes": [
+    4,
+    5,
+    6
+  ],
+  "search": {
+    "start": "2022-01-01",
+    "end": "2023-04-30",
+    "cloud_cover_max": 40.0,
+    "max_scenes": null,
+    "scenes_discovered": 1,
+    "scenes_after_cloud_filter": 1,
+    "duplicate_scenes_discarded": 0,
+    "unique_scenes_retained": 1,
+    "scenes_after_max_scenes": 1,
+    "discarded_scenes": []
+  },
+  "scenes": [
+    {
+      "scene_id": "S2B_43PGM_20230105_0_L2A",
+      "datetime_utc": "2023-01-05T05:02:09.000000Z",
+      "platform": "sentinel-2b",
+      "mgrs_tile": "43PGM",
+      "cloud_cover_scene": 8.5,
+      "processing_baseline": "04.00",
+      "offset_dn": 1000,
+      "offset_source": "fallback",
+      "file": "S2B_43PGM_20230105_0_L2A.tif",
+      "valid_fraction_region": 0.93,
+      "valid_fraction_plot": 0.97,
+      "skipped": false,
+      "skip_reason": null
+    }
+  ]
+}

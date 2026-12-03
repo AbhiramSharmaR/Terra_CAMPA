@@ -1,0 +1,324 @@
+"""Frozen configuration for the GeoSpectra audit engine.
+
+The configuration is deliberately explicit: every field is part of the
+Phase 1 contract, unknown JSON keys are rejected, and two hashes are exposed:
+
+* ``config_hash`` covers the whole configuration and is provenance evidence.
+* ``acquisition_fingerprint`` covers only fields that can change the bytes of
+  the cached data stack. Changing a later-phase threshold therefore does not
+  invalidate an otherwise reusable cache.
+
+Heavy third-party libraries are never imported here.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import re
+from dataclasses import asdict, dataclass, fields
+from datetime import date
+from pathlib import Path
+from typing import Any, Mapping
+
+from .hashing import canonical_json_bytes, sha256_hex
+
+
+class ConfigError(ValueError):
+    """User-facing configuration error."""
+
+
+_MD_RE = re.compile(r"^(\d{2})-(\d{2})$")
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+# These fields define the data cache. Keep this list explicit and documented.
+_ACQUISITION_FIELDS = (
+    "resolution_m",
+    "bands",
+    "scene_cloud_cover_max",
+    "min_region_valid_fraction",
+    "min_plot_pixels",
+    "control_inner_m",
+    "control_outer_m",
+    "acquisition_margin_m",
+    "baseline_years",
+    "seasonal_window",
+    "s2_earliest_reliable_date",
+    "planetary_computer_stac_url",
+    "worldcover_year",
+    "sentinel1_enabled",
+    "sentinel1_collection",
+    "sentinel1_polarizations",
+    "chirps_enabled",
+    "chirps_url_template",
+    "chirps_local_dir",
+    "chirps_climatology_start_year",
+    "chirps_climatology_end_year",
+    "hansen_enabled",
+    "hansen_version",
+    "hansen_base_url",
+)
+
+
+def _check_iso_date(value: Any, field_name: str) -> str:
+    if not isinstance(value, str) or not _ISO_DATE_RE.match(value):
+        raise ConfigError("%s must be an ISO date YYYY-MM-DD." % field_name)
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise ConfigError("%s is not a real calendar date." % field_name) from exc
+    return value
+
+
+def _check_md(value: Any, field_name: str) -> str:
+    if not isinstance(value, str) or not _MD_RE.match(value):
+        raise ConfigError("%s must have the form MM-DD." % field_name)
+    month, day = (int(part) for part in value.split("-"))
+    if not 1 <= month <= 12:
+        raise ConfigError("%s has an invalid month." % field_name)
+    # Use a leap year so 02-29 is accepted as a possible seasonal boundary.
+    try:
+        date(2000, month, day)
+    except ValueError as exc:
+        raise ConfigError("%s has an invalid day." % field_name) from exc
+    return value
+
+
+def _as_positive_float(value: Any, field_name: str, allow_zero: bool = False) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError("%s must be a number." % field_name) from exc
+    if allow_zero:
+        if number < 0:
+            raise ConfigError("%s must be >= 0." % field_name)
+    elif number <= 0:
+        raise ConfigError("%s must be > 0." % field_name)
+    return number
+
+
+def _as_positive_int(value: Any, field_name: str, allow_zero: bool = False) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError("%s must be an integer." % field_name) from exc
+    if isinstance(value, bool) or float(value) != float(number):
+        raise ConfigError("%s must be an integer." % field_name)
+    if allow_zero:
+        if number < 0:
+            raise ConfigError("%s must be >= 0." % field_name)
+    elif number <= 0:
+        raise ConfigError("%s must be > 0." % field_name)
+    return number
+
+
+@dataclass(frozen=True)
+class AuditConfig:
+    """Frozen audit configuration with the Phase 1 defaults."""
+
+    resolution_m: float = 10.0
+    bands: tuple[str, ...] = ("B02", "B03", "B04", "B08", "B11", "B12")
+    scene_cloud_cover_max: float = 40.0
+    min_region_valid_fraction: float = 0.10
+    min_plot_pixels: int = 20
+    control_inner_m: float = 500.0
+    control_outer_m: float = 2000.0
+    acquisition_margin_m: float = 200.0
+    baseline_years: int = 1
+    seasonal_window: dict[str, str] = None  # type: ignore[assignment]
+    canopy_closure_year: float = 4.0
+    area_discrepancy_warn_pct: float = 10.0
+    expected_region_bbox_lonlat: tuple[float, float, float, float] = (
+        68.0,
+        6.0,
+        98.0,
+        38.0,
+    )
+    s2_earliest_reliable_date: str = "2018-01-01"
+    planetary_computer_stac_url: str = (
+        "https://planetarycomputer.microsoft.com/api/stac/v1"
+    )
+    worldcover_year: int = 2021
+    sentinel1_enabled: bool = True
+    sentinel1_collection: str = "sentinel-1-rtc"
+    sentinel1_polarizations: tuple[str, ...] = ("vh", "vv")
+    chirps_enabled: bool = True
+    chirps_url_template: str = (
+        "https://data.chc.ucsb.edu/products/CHIRPS-2.0/global_monthly/tifs/"
+        "chirps-v2.0.{year}.{month:02d}.tif.gz"
+    )
+    chirps_local_dir: str | None = None
+    chirps_climatology_start_year: int = 2011
+    chirps_climatology_end_year: int = 2020
+    hansen_enabled: bool = True
+    hansen_version: str = "GFC-2023-v1.11"
+    hansen_base_url: str = (
+        "https://storage.googleapis.com/earthenginepartners-hansen/{version}/"
+    )
+    max_workers: int = 4
+    http_timeout_s: float = 60.0
+
+    def __post_init__(self) -> None:
+        if self.seasonal_window is None:
+            object.__setattr__(
+                self, "seasonal_window", {"start_md": "01-01", "end_md": "04-30"}
+            )
+        if not isinstance(self.seasonal_window, Mapping):
+            raise ConfigError("seasonal_window must be an object.")
+        unknown = set(self.seasonal_window) - {"start_md", "end_md"}
+        if unknown:
+            raise ConfigError(
+                "Unknown seasonal_window key: %s" % sorted(unknown)[0]
+            )
+        start_md = _check_md(self.seasonal_window.get("start_md"), "seasonal_window.start_md")
+        end_md = _check_md(self.seasonal_window.get("end_md"), "seasonal_window.end_md")
+        if (int(start_md[:2]), int(start_md[3:])) > (
+            int(end_md[:2]),
+            int(end_md[3:]),
+        ):
+            raise ConfigError(
+                "seasonal_window.start_md must be <= end_md; year-wrapping "
+                "windows are not supported in Phase 1."
+            )
+        object.__setattr__(
+            self, "seasonal_window", {"start_md": start_md, "end_md": end_md}
+        )
+
+        object.__setattr__(self, "resolution_m", _as_positive_float(self.resolution_m, "resolution_m"))
+        if not self.bands:
+            raise ConfigError("bands must not be empty.")
+        bands = tuple(str(band).upper() for band in self.bands)
+        allowed = {"B01", "B02", "B03", "B04", "B05", "B06", "B07", "B08", "B8A", "B09", "B11", "B12"}
+        bad = [band for band in bands if band not in allowed]
+        if bad:
+            raise ConfigError("Unknown Sentinel-2 band: %s" % bad[0])
+        object.__setattr__(self, "bands", bands)
+        object.__setattr__(
+            self,
+            "scene_cloud_cover_max",
+            _as_positive_float(self.scene_cloud_cover_max, "scene_cloud_cover_max", allow_zero=True),
+        )
+        if not 0.0 <= float(self.scene_cloud_cover_max) <= 100.0:
+            raise ConfigError("scene_cloud_cover_max must be between 0 and 100.")
+        fraction = _as_positive_float(
+            self.min_region_valid_fraction, "min_region_valid_fraction", allow_zero=True
+        )
+        if fraction > 1.0:
+            raise ConfigError("min_region_valid_fraction must be between 0 and 1.")
+        object.__setattr__(self, "min_region_valid_fraction", fraction)
+        object.__setattr__(
+            self, "min_plot_pixels", _as_positive_int(self.min_plot_pixels, "min_plot_pixels")
+        )
+        object.__setattr__(self, "control_inner_m", _as_positive_float(self.control_inner_m, "control_inner_m", allow_zero=True))
+        object.__setattr__(self, "control_outer_m", _as_positive_float(self.control_outer_m, "control_outer_m"))
+        if self.control_outer_m < self.control_inner_m:
+            raise ConfigError("control_outer_m must be >= control_inner_m.")
+        object.__setattr__(
+            self,
+            "acquisition_margin_m",
+            _as_positive_float(self.acquisition_margin_m, "acquisition_margin_m", allow_zero=True),
+        )
+        object.__setattr__(self, "baseline_years", _as_positive_int(self.baseline_years, "baseline_years"))
+        object.__setattr__(
+            self, "canopy_closure_year", _as_positive_float(self.canopy_closure_year, "canopy_closure_year")
+        )
+        object.__setattr__(
+            self,
+            "area_discrepancy_warn_pct",
+            _as_positive_float(self.area_discrepancy_warn_pct, "area_discrepancy_warn_pct", allow_zero=True),
+        )
+        if len(tuple(self.expected_region_bbox_lonlat)) != 4:
+            raise ConfigError("expected_region_bbox_lonlat must have four values.")
+        bbox = tuple(float(v) for v in self.expected_region_bbox_lonlat)
+        west, south, east, north = bbox
+        if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
+            raise ConfigError("expected_region_bbox_lonlat is not a valid bbox.")
+        object.__setattr__(self, "expected_region_bbox_lonlat", bbox)
+        object.__setattr__(
+            self,
+            "s2_earliest_reliable_date",
+            _check_iso_date(self.s2_earliest_reliable_date, "s2_earliest_reliable_date"),
+        )
+        for field_name in (
+            "planetary_computer_stac_url",
+            "sentinel1_collection",
+            "chirps_url_template",
+            "hansen_version",
+            "hansen_base_url",
+        ):
+            if not isinstance(getattr(self, field_name), str) or not getattr(self, field_name):
+                raise ConfigError("%s must be a non-empty string." % field_name)
+        object.__setattr__(
+            self, "worldcover_year", _as_positive_int(self.worldcover_year, "worldcover_year")
+        )
+        if not isinstance(self.sentinel1_enabled, bool):
+            raise ConfigError("sentinel1_enabled must be a boolean.")
+        if not self.sentinel1_polarizations:
+            raise ConfigError("sentinel1_polarizations must not be empty.")
+        pols = tuple(str(p).lower() for p in self.sentinel1_polarizations)
+        bad_pols = [p for p in pols if p not in {"vv", "vh"}]
+        if bad_pols:
+            raise ConfigError("Unsupported Sentinel-1 polarization: %s" % bad_pols[0])
+        object.__setattr__(self, "sentinel1_polarizations", pols)
+        if not isinstance(self.chirps_enabled, bool):
+            raise ConfigError("chirps_enabled must be a boolean.")
+        if self.chirps_local_dir is not None and not isinstance(self.chirps_local_dir, str):
+            raise ConfigError("chirps_local_dir must be null or a path string.")
+        start_year = _as_positive_int(self.chirps_climatology_start_year, "chirps_climatology_start_year")
+        end_year = _as_positive_int(self.chirps_climatology_end_year, "chirps_climatology_end_year")
+        if start_year > end_year:
+            raise ConfigError("chirps_climatology_start_year must be <= end year.")
+        object.__setattr__(self, "chirps_climatology_start_year", start_year)
+        object.__setattr__(self, "chirps_climatology_end_year", end_year)
+        if not isinstance(self.hansen_enabled, bool):
+            raise ConfigError("hansen_enabled must be a boolean.")
+        object.__setattr__(self, "max_workers", _as_positive_int(self.max_workers, "max_workers"))
+        object.__setattr__(
+            self, "http_timeout_s", _as_positive_float(self.http_timeout_s, "http_timeout_s")
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-ready deep copy of the configuration."""
+        payload = asdict(self)
+        # asdict already turns tuples into tuples; JSON needs lists.
+        return json.loads(json.dumps(payload, ensure_ascii=True))
+
+    def acquisition_dict(self) -> dict[str, Any]:
+        """Return only the acquisition-relevant fields, JSON-ready."""
+        full = self.to_dict()
+        return {name: copy.deepcopy(full[name]) for name in _ACQUISITION_FIELDS}
+
+
+def load_config(path: str | Path | None = None) -> AuditConfig:
+    """Load defaults, optionally overridden by a JSON object.
+
+    Unknown keys are errors. The override file may contain only the keys the
+    caller wants to change; nested ``seasonal_window`` replaces the whole
+    object rather than merging silently.
+    """
+    if path is None:
+        return AuditConfig()
+    source = Path(path)
+    try:
+        raw = json.loads(source.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise ConfigError("Config file not found: %s" % source) from exc
+    except json.JSONDecodeError as exc:
+        raise ConfigError("Config file is not valid JSON: %s (%s)" % (source, exc)) from exc
+    if not isinstance(raw, dict):
+        raise ConfigError("Config file must contain one JSON object.")
+    allowed = {field.name for field in fields(AuditConfig)}
+    unknown = sorted(set(raw) - allowed)
+    if unknown:
+        raise ConfigError("Unknown config key: %s" % unknown[0])
+    return AuditConfig(**raw)
+
+
+def config_hash(cfg: AuditConfig) -> str:
+    """SHA-256 of the canonical full configuration."""
+    return sha256_hex(canonical_json_bytes(cfg.to_dict()))
+
+
+def acquisition_fingerprint(cfg: AuditConfig) -> str:
+    """SHA-256 of only acquisition-relevant configuration fields."""
+    return sha256_hex(canonical_json_bytes(cfg.acquisition_dict()))
