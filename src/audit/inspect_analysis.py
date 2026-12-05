@@ -14,6 +14,8 @@ from typing import Any, Mapping, Sequence
 
 from .cache import PlotPaths, read_json
 from .build_series import ANALYSIS_MANIFEST, verify_analysis_manifest
+from .inputs import verify_lightweight_inputs, verify_scene_inputs
+from .schemas import DID_COLUMNS
 
 
 def _load_json(path: Path) -> Any:
@@ -31,6 +33,13 @@ def _analysis_dirs(plot_dir: Path) -> list[Path]:
 
 
 def _newest_analysis(plot_dir: Path) -> Path | None:
+    """Return the newest complete analysis, or the newest manifest-bearing one.
+
+    Phase 2 and Phase 3 directories only differ by the fields in their
+    manifest, so both remain readable.  A complete directory is one whose output
+    hashes verify; if none verify, the newest manifest-bearing directory is
+    returned so the inspector can report the exact inconsistency.
+    """
     candidates = []
     for folder in _analysis_dirs(plot_dir):
         try:
@@ -40,8 +49,11 @@ def _newest_analysis(plot_dir: Path) -> Path | None:
         candidates.append((str(manifest.get("generated_utc", "")), folder.name, folder))
     if not candidates:
         return None
-    candidates.sort()
-    return candidates[-1][2]
+    candidates.sort(reverse=True)
+    for _, _, folder in candidates:
+        if not verify_analysis_manifest(folder):
+            return folder
+    return candidates[0][2]
 
 
 def _rows(path: Path) -> list[dict[str, Any]]:
@@ -212,6 +224,172 @@ def _annual_table(rows: Sequence[Mapping[str, Any]]) -> None:
         )
 
 
+def _fmt_optional(value: Any, digits: int = 4) -> str:
+    number = _float(value)
+    if number is None:
+        return "n/a"
+    return ("%+." + str(int(digits)) + "f") % number
+
+
+def _print_inference(plot_dir: Path, manifest: Mapping[str, Any]) -> None:
+    """Print the Phase 3 DiD, placebo, pre-trend and persistence summary."""
+    result_path = plot_dir / "audit_result.json"
+    if not result_path.is_file():
+        print("Inference: audit_result.json is missing.")
+        return
+    try:
+        result = _load_json(result_path)
+    except Exception as exc:
+        print("Inference: audit_result.json does not parse (%s)." % exc)
+        return
+    inference = result.get("inference")
+    if not isinstance(inference, Mapping):
+        print("Inference: not present (Phase 2 analysis).")
+        return
+    print("Inference:")
+    print(
+        "  method=%s metric=%s ci=%.2f n_boot=%s seed=%s block=%s px"
+        % (
+            inference.get("method"),
+            inference.get("metric"),
+            float(inference.get("ci_level") or 0.0),
+            inference.get("n_boot"),
+            inference.get("seed"),
+            inference.get("block_size_px"),
+        )
+    )
+    print(
+        "  %-6s %-8s %-8s %-8s %-8s %-6s %-6s %-6s %-6s"
+        % ("season", "DiD", "se", "ci_low", "ci_high", "p>0", "plc_p", "mde80", "rain")
+    )
+    for row in inference.get("seasons") or []:
+        if not isinstance(row, Mapping):
+            continue
+        rain = row.get("rain") or {}
+        flag = rain.get("confounded")
+        rain_flag = "n/a" if flag is None else ("FLAG" if flag else "ok")
+        print(
+            "  %-6s %-8s %-8s %-8s %-8s %-6s %-6s %-6s %-6s"
+            % (
+                row.get("season_year"),
+                _fmt_optional(row.get("did")),
+                _fmt_optional(row.get("se")),
+                _fmt_optional(row.get("ci_low")),
+                _fmt_optional(row.get("ci_high")),
+                _fmt_optional(row.get("p_boot_gt0"), 3),
+                _fmt_optional(row.get("placebo_p"), 3),
+                _fmt_optional(row.get("mde_80")),
+                rain_flag,
+            )
+        )
+        if rain.get("anomaly_diff_vs_baseline_pp") is not None:
+            print(
+                "         rain_diff=%s pp metric=%s baseline=%s"
+                % (
+                    _fmt_optional(rain.get("anomaly_diff_vs_baseline_pp")),
+                    rain.get("metric"),
+                    rain.get("baseline_year"),
+                )
+            )
+    pretrend = inference.get("pretrend") or {}
+    if pretrend.get("available"):
+        print(
+            "  pretrend: DiD=%s CI=[%s, %s] violation=%s (%s..%s)"
+            % (
+                _fmt_optional(pretrend.get("did")),
+                _fmt_optional(pretrend.get("ci_low")),
+                _fmt_optional(pretrend.get("ci_high")),
+                pretrend.get("violation"),
+                pretrend.get("first_season_year"),
+                pretrend.get("last_season_year"),
+            )
+        )
+    else:
+        print("  pretrend: unavailable (%s)" % pretrend.get("reason", "unknown"))
+    placebo = inference.get("placebo") or {}
+    for year, stats in sorted((placebo.get("seasons") or {}).items(), key=lambda item: str(item[0])):
+        if not isinstance(stats, Mapping):
+            continue
+        print(
+            "  placebo %s: n_used=%s p=%s sd=%s%s"
+            % (
+                year,
+                stats.get("n_used"),
+                _fmt_optional(stats.get("p_two_sided"), 4),
+                _fmt_optional(stats.get("sd")),
+                "" if stats.get("available") else " (unavailable: %s)" % stats.get("reason"),
+            )
+        )
+    warnings = inference.get("warnings") or []
+    for warning in warnings:
+        print("  inference warning: %s" % warning)
+
+    persistence = result.get("persistence")
+    if isinstance(persistence, Mapping):
+        print("Persistence:")
+        trend = persistence.get("trend") or {}
+        if trend.get("available"):
+            print(
+                "  trend: slope=%s/yr CI=[%s, %s] MK S=%s tau=%s p=%s (%s)"
+                % (
+                    _fmt_optional(trend.get("slope_per_year"), 5),
+                    _fmt_optional(trend.get("slope_ci_low"), 5),
+                    _fmt_optional(trend.get("slope_ci_high"), 5),
+                    trend.get("mk_S"),
+                    _fmt_optional(trend.get("mk_tau"), 3),
+                    _fmt_optional(trend.get("mk_p"), 4),
+                    trend.get("mk_method"),
+                )
+            )
+        else:
+            print("  trend: unavailable (%s)" % trend.get("reason", "unknown"))
+        print(
+            "  sustained_share=%s positive_share=%s"
+            % (
+                _fmt_optional(persistence.get("sustained_share"), 3),
+                _fmt_optional(persistence.get("positive_share"), 3),
+            )
+        )
+        for decline in persistence.get("declines") or []:
+            print(
+                "  decline %s->%s: drop=%s p_drop=%s flagged=%s"
+                % (
+                    decline.get("from_year"),
+                    decline.get("to_year"),
+                    _fmt_optional(decline.get("drop")),
+                    _fmt_optional(decline.get("p_drop"), 3),
+                    decline.get("flagged"),
+                )
+            )
+        changepoint = persistence.get("changepoint") or {}
+        if changepoint.get("available"):
+            print(
+                "  changepoint: split_year=%s shift=%s p=%s"
+                % (
+                    changepoint.get("split_year"),
+                    _fmt_optional(changepoint.get("shift")),
+                    _fmt_optional(changepoint.get("p"), 4),
+                )
+            )
+        else:
+            print("  changepoint: unavailable (%s)" % changepoint.get("reason", "unknown"))
+        hansen = persistence.get("hansen") or {}
+        if hansen.get("available"):
+            print(
+                "  hansen: loss_after_planting=%s px (%.4f ha), planting_year=%s px, "
+                "mean_treecover2000=%s"
+                % (
+                    hansen.get("loss_pixels_after_planting"),
+                    float(hansen.get("area_ha") or 0.0),
+                    hansen.get("planting_year_loss_pixels"),
+                    _fmt_optional(hansen.get("mean_treecover2000"), 2),
+                )
+            )
+            print("  hansen by_year: %s" % json.dumps(hansen.get("by_year") or {}, sort_keys=True))
+        else:
+            print("  hansen: unavailable (%s)" % hansen.get("reason", "unknown"))
+
+
 def inspect_analysis(plot_dir: str | Path) -> int:
     folder = Path(plot_dir)
     if not folder.is_dir():
@@ -232,9 +410,19 @@ def inspect_analysis(plot_dir: str | Path) -> int:
     cache_key = str(manifest.get("cache_key"))
     paths = PlotPaths(folder.parent, plot_id, cache_key)
 
+    input_problems = verify_lightweight_inputs(manifest, paths, write_cache=False)
+    input_problems.extend(verify_scene_inputs(manifest, paths, write_cache=False))
+    if input_problems:
+        print("Inconsistency detected in %s:" % analysis_dir, file=sys.stderr)
+        for problem in input_problems:
+            print("  %s" % problem, file=sys.stderr)
+        return 1
+
     print("Plot: %s" % plot_id)
     print("Analysis: %s" % analysis_dir)
     print("Analysis key: %s" % manifest.get("analysis_key"))
+    print("Phase: %s" % manifest.get("phase", 2))
+    print("Inputs digest: %s" % (manifest.get("inputs_digest") or "not recorded (Phase 2)"))
     print("Cache key: %s" % cache_key)
     print("Generated: %s" % manifest.get("generated_utc"))
     print("Sources: %s" % json.dumps(manifest.get("sources_status") or {}, sort_keys=True))
@@ -278,6 +466,29 @@ def inspect_analysis(plot_dir: str | Path) -> int:
         consistency.append("series/annual_summary.csv is missing")
     else:
         _annual_table(_rows(annual_path))
+
+    if int(manifest.get("phase", 2)) >= 3:
+        did_path = analysis_dir / "series" / "did_seasons.csv"
+        if not did_path.is_file():
+            consistency.append("series/did_seasons.csv is missing")
+        else:
+            with did_path.open("r", encoding="utf-8", newline="") as handle:
+                header = next(csv.reader(handle), [])
+            if tuple(header) != DID_COLUMNS:
+                consistency.append("series/did_seasons.csv has the wrong header")
+        if not (analysis_dir / "series" / "placebo_dids.csv").is_file():
+            consistency.append("series/placebo_dids.csv is missing")
+        if not (analysis_dir / "persistence" / "persistence.json").is_file():
+            consistency.append("persistence/persistence.json is missing")
+        inference_chart = analysis_dir / "charts" / "inference.png"
+        inference_failed = any(
+            str(warning).startswith("CHART_FAILED")
+            and "inference" in str(warning).lower()
+            for warning in manifest.get("warnings") or []
+        )
+        if not inference_chart.is_file() and not inference_failed:
+            consistency.append("charts/inference.png is missing")
+    _print_inference(folder, manifest)
 
     chart_path = analysis_dir / "charts" / "trajectory.png"
     chart_failed = any(

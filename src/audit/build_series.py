@@ -20,7 +20,7 @@ from .cache import (
     read_json,
     write_json_atomic,
 )
-from .charts import render_trajectory_chart
+from .charts import render_inference_chart, render_trajectory_chart
 from .config import (
     ConfigError,
     acquisition_fingerprint,
@@ -28,9 +28,19 @@ from .config import (
     analysis_key,
     config_hash,
     load_config,
+    register_inputs_digest,
 )
 from .control import select_control
 from .hashing import canonical_json_bytes, sha256_file, sha256_hex
+from .inference import run_inference, write_did_seasons, write_placebo_dids
+from .inputs import (
+    collect_lightweight_hashes,
+    collect_scene_hashes,
+    used_scene_paths,
+    verify_lightweight_inputs,
+    verify_scene_inputs,
+)
+from .persistence import build_persistence
 from .regions import (
     build_regions,
     exclude_geometries_from_plot_dir,
@@ -68,8 +78,8 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def planned_outputs() -> list[str]:
-    return [
+def planned_outputs(phase: int = 3) -> list[str]:
+    outputs = [
         "baseline/baseline_features.tif",
         "baseline/baseline_summary.json",
         "control/control_pixels.tif",
@@ -81,6 +91,16 @@ def planned_outputs() -> list[str]:
         "composites/season_<year>.tif",
         "charts/trajectory.png",
     ]
+    if int(phase) >= 3:
+        outputs.extend(
+            [
+                "series/did_seasons.csv",
+                "series/placebo_dids.csv",
+                "persistence/persistence.json",
+                "charts/inference.png",
+            ]
+        )
+    return outputs
 
 
 def resolve_paths(
@@ -173,6 +193,23 @@ def _manifest_is_complete(analysis_dir: Path) -> bool:
     return not verify_analysis_manifest(analysis_dir)
 
 
+def _analysis_is_current(analysis_dir: Path, paths: PlotPaths, phase: int) -> bool:
+    """Output hashes plus input digests plus heavy-file signatures."""
+    if verify_analysis_manifest(analysis_dir):
+        return False
+    try:
+        manifest = read_json(analysis_dir / ANALYSIS_MANIFEST)
+    except Exception:
+        return False
+    if int(manifest.get("phase", 2)) < int(phase):
+        return False
+    if verify_lightweight_inputs(manifest, paths):
+        return False
+    if verify_scene_inputs(manifest, paths):
+        return False
+    return True
+
+
 def _read_manifest(paths: PlotPaths) -> dict[str, Any]:
     if not paths.manifest.is_file():
         raise AnalysisError(
@@ -198,8 +235,9 @@ def _print_dry_run(
     manifest: Mapping[str, Any],
     statuses: Mapping[str, str],
     akey: str,
+    phase: int = 3,
 ) -> None:
-    print("GeoSpectra Phase 2 analysis plan (dry run)")
+    print("GeoSpectra Phase %d analysis plan (dry run)" % int(phase))
     print("  Plot: %s (%s)" % (plot.plot_id, plot.name))
     print("  Cache dir: %s" % paths.cache_dir)
     print("  Cache key: %s" % paths.cache_key)
@@ -220,7 +258,7 @@ def _print_dry_run(
             % (kind, season["start"], season["end"], season["year"], len(selected))
         )
     print("  Planned outputs:")
-    for relative in planned_outputs():
+    for relative in planned_outputs(phase):
         print("    %s" % relative)
     print("  No files were written and no network requests were made (dry run).")
 
@@ -347,34 +385,55 @@ def run_analysis(
     exclude_plots_dir: str | Path | None = None,
     overwrite: bool = False,
     dry_run: bool = False,
+    phase: int = 2,
 ) -> dict[str, Any]:
-    """Run or plan the Phase 2 analysis for one plot."""
+    """Run or plan the analysis for one plot.
+
+    ``phase=2`` keeps the historical Phase 2 behaviour used by the existing
+    test suite.  The CLI defaults to ``phase=3`` so one command produces both
+    Phase 2 and Phase 3 outputs.
+    """
+    try:
+        phase_number = int(phase)
+    except (TypeError, ValueError) as exc:
+        raise AnalysisError("phase must be 2 or 3.") from exc
+    if phase_number not in (2, 3):
+        raise AnalysisError("phase must be 2 or 3.")
     plot, boundary, paths = resolve_paths(plot_path, cfg, out_root)
     manifest = _read_manifest(paths)
     statuses = _source_statuses(manifest)
     warnings: list[str] = list(manifest.get("warnings") or [])
-    akey = analysis_key(paths.cache_key, cfg)
+
+    # The analysis key includes a digest of the lightweight inputs.  The dry
+    # run computes it without writing the hash sidecar.
+    lightweight_hashes, inputs_digest = collect_lightweight_hashes(
+        paths, write_cache=not dry_run
+    )
+    register_inputs_digest(paths.cache_key, cfg, inputs_digest)
+    akey = analysis_key(paths.cache_key, cfg, inputs_digest)
     analysis_dir = paths.plot_dir / "analysis" / akey
 
     if dry_run:
-        _print_dry_run(plot, paths, cfg, manifest, statuses, akey)
+        _print_dry_run(plot, paths, cfg, manifest, statuses, akey, phase_number)
         return {
             "status": "dry_run",
             "plot_id": plot.plot_id,
             "cache_key": paths.cache_key,
             "cache_dir": str(paths.cache_dir),
             "analysis_key": akey,
+            "inputs_digest": inputs_digest,
             "analysis_dir": str(analysis_dir),
             "sources_status": statuses,
         }
 
-    if not overwrite and _manifest_is_complete(analysis_dir):
+    if not overwrite and _analysis_is_current(analysis_dir, paths, phase_number):
         print("Analysis is up to date: %s" % analysis_dir)
         return {
             "status": "up_to_date",
             "plot_id": plot.plot_id,
             "cache_key": paths.cache_key,
             "analysis_key": akey,
+            "inputs_digest": inputs_digest,
             "analysis_dir": str(analysis_dir),
             "manifest": str(analysis_dir / ANALYSIS_MANIFEST),
             "warnings": warnings,
@@ -382,13 +441,16 @@ def run_analysis(
 
     if analysis_dir.exists():
         shutil.rmtree(analysis_dir)
-    for folder in ("baseline", "control", "series", "composites", "charts"):
+    folders = ["baseline", "control", "series", "composites", "charts"]
+    if phase_number >= 3:
+        folders.append("persistence")
+    for folder in folders:
         (analysis_dir / folder).mkdir(parents=True, exist_ok=True)
 
     for name in ("worldcover", "sentinel1", "chirps", "hansen"):
         if statuses.get(name) != "ok":
             warnings.append(
-                "Source %s status is %r; Phase 2 output degrades gracefully."
+                "Source %s status is %r; analysis output degrades gracefully."
                 % (name, statuses.get(name))
             )
 
@@ -517,6 +579,64 @@ def run_analysis(
         "scene_ids": scene_ids,
         "sources_status": statuses,
     }
+
+    did_rows: list[dict[str, Any]] = []
+    placebo_rows: list[dict[str, Any]] = []
+    persistence_section: dict[str, Any] | None = None
+    inference_section: dict[str, Any] | None = None
+    if phase_number >= 3:
+        rng = np.random.default_rng(int(cfg.bootstrap_seed))
+        inference_result = run_inference(
+            paths,
+            cfg,
+            plot,
+            analysis_dir=analysis_dir,
+            baseline_features=baseline["features"],
+            rng=rng,
+        )
+        did_rows = list(inference_result["rows"])
+        placebo_rows = list(inference_result["placebo_rows"])
+        write_did_seasons(analysis_dir / "series" / "did_seasons.csv", did_rows)
+        write_placebo_dids(analysis_dir / "series" / "placebo_dids.csv", placebo_rows)
+        persistence_section = build_persistence(
+            paths,
+            cfg,
+            plot,
+            analysis_dir=analysis_dir,
+            inference_result=inference_result,
+            rng=rng,
+            plot_mask=regions.plot_mask,
+        )
+        inference_section = inference_result["audit_section"]
+        warnings.extend(inference_result.get("warnings") or [])
+        inference_warnings = render_inference_chart(
+            analysis_dir / "charts" / "inference.png",
+            rows=did_rows,
+            placebo_rows=placebo_rows,
+            persistence=persistence_section,
+            cfg=cfg,
+        )
+        warnings.extend(inference_warnings)
+        files.update(
+            {
+                "did_seasons": _relative(
+                    analysis_dir / "series" / "did_seasons.csv", paths.plot_dir
+                ),
+                "placebo_dids": _relative(
+                    analysis_dir / "series" / "placebo_dids.csv", paths.plot_dir
+                ),
+                "inference_chart": _relative(
+                    analysis_dir / "charts" / "inference.png", paths.plot_dir
+                ),
+                "persistence": _relative(
+                    analysis_dir / "persistence" / "persistence.json", paths.plot_dir
+                ),
+            }
+        )
+        audit_result["run"]["phase_completed"] = 3
+        audit_result["inference"] = inference_section
+        audit_result["persistence"] = persistence_section
+
     audit_result["run"]["code_commit"] = version["commit"]
     audit_result["run"]["code_dirty"] = version["dirty"]
     audit_result["run"]["config_hash"] = config_hash(cfg)
@@ -534,8 +654,14 @@ def run_analysis(
             "s2_series": len(s2_rows),
             "s1_series": len(s1_rows),
             "annual_summary": len(annual_rows),
+            "did_seasons": len(did_rows),
+            "placebo_dids": len(placebo_rows),
         },
     }
+    scene_files = collect_scene_hashes(
+        paths,
+        used_scene_paths(paths, include_sentinel1=bool(s1_written)),
+    )
     file_hashes = _hash_outputs(analysis_dir)
     analysis_manifest = {
         "schema_version": ANALYSIS_SCHEMA_VERSION,
@@ -543,6 +669,10 @@ def run_analysis(
         "cache_key": paths.cache_key,
         "analysis_fingerprint": analysis_fingerprint(cfg),
         "analysis_key": akey,
+        "phase": phase_number,
+        "inputs_digest": inputs_digest,
+        "input_hashes": lightweight_hashes,
+        "scene_files": scene_files,
         "code_commit": version["commit"],
         "code_dirty": version["dirty"],
         "config_hash": config_hash(cfg),
@@ -559,6 +689,8 @@ def run_analysis(
         "plot_id": plot.plot_id,
         "cache_key": paths.cache_key,
         "analysis_key": akey,
+        "inputs_digest": inputs_digest,
+        "phase": phase_number,
         "analysis_dir": str(analysis_dir),
         "manifest": str(analysis_dir / ANALYSIS_MANIFEST),
         "audit_result": str(paths.plot_dir / "audit_result.json"),
@@ -569,8 +701,15 @@ def run_analysis(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m src.audit.build_series",
-        description="Build Phase 2 zonal series, baseline, control and charts.",
+        description="Build zonal series, baseline, control, inference and persistence outputs.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument(
+        "--phase",
+        type=int,
+        choices=(2, 3),
+        default=3,
+        help="Analysis phase to produce (2 = descriptive only, 3 = Phase 2 plus inference).",
     )
     parser.add_argument("--plot", required=True, help="Path to plot.json.")
     parser.add_argument("--config", default=None, help="Optional JSON config override.")
@@ -608,6 +747,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             exclude_plots_dir=args.exclude_plots_dir,
             overwrite=bool(args.overwrite),
             dry_run=bool(args.dry_run),
+            phase=int(args.phase),
         )
         if result.get("status") in {"complete", "up_to_date", "dry_run"}:
             return 0

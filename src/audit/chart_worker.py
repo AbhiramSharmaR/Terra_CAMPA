@@ -33,22 +33,33 @@ def main(argv: list[str] | None = None) -> int:
         print("Error: could not read chart payload: %s" % exc)
         return 2
 
-    rainfall = {
-        (int(year), int(month)): float(value)
-        for year, month, value in payload.get("rainfall") or []
-    }
-    from src.audit.charts import make_trajectory_chart
+    if payload.get("kind") == "inference":
+        from src.audit.charts import make_inference_chart
 
-    warnings = make_trajectory_chart(
-        output_path,
-        s2_rows=payload.get("s2_rows") or [],
-        s1_rows=payload.get("s1_rows") or [],
-        seasons=payload.get("seasons") or [],
-        control_report=payload.get("control_report") or {},
-        plantation_start_date=payload.get("plantation_start_date"),
-        rainfall=rainfall,
-        study_window=payload.get("study_window") or {},
-    )
+        warnings = make_inference_chart(
+            output_path,
+            rows=payload.get("rows") or [],
+            placebo_rows=payload.get("placebo_rows") or [],
+            persistence=payload.get("persistence") or {},
+            config=payload.get("config") or {},
+        )
+    else:
+        rainfall = {
+            (int(year), int(month)): float(value)
+            for year, month, value in payload.get("rainfall") or []
+        }
+        from src.audit.charts import make_trajectory_chart
+
+        warnings = make_trajectory_chart(
+            output_path,
+            s2_rows=payload.get("s2_rows") or [],
+            s1_rows=payload.get("s1_rows") or [],
+            seasons=payload.get("seasons") or [],
+            control_report=payload.get("control_report") or {},
+            plantation_start_date=payload.get("plantation_start_date"),
+            rainfall=rainfall,
+            study_window=payload.get("study_window") or {},
+        )
     try:
         result_path.write_text(
             json.dumps({"warnings": list(warnings)}, ensure_ascii=True),

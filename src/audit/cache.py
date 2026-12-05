@@ -173,8 +173,29 @@ def write_atomic(path: str | Path, payload: bytes) -> None:
                 pass
 
 
+def _json_safe(value: Any) -> Any:
+    """Recursively convert non-finite numbers to null for strict JSON.
+
+    Statistical outputs legitimately contain NaN when an interval is
+    unavailable.  The contract represents unavailable values as JSON ``null``
+    instead of emitting non-standard ``NaN`` tokens.
+    """
+    if isinstance(value, np.generic):
+        value = value.item()
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, Mapping):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
+
+
 def write_json_atomic(path: str | Path, payload: Mapping[str, Any]) -> None:
-    text = json.dumps(payload, indent=2, ensure_ascii=True, allow_nan=False) + "\n"
+    text = (
+        json.dumps(_json_safe(payload), indent=2, ensure_ascii=True, allow_nan=False)
+        + "\n"
+    )
     write_atomic(path, text.encode("utf-8"))
 
 

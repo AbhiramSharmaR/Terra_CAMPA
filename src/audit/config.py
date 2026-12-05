@@ -84,6 +84,20 @@ _ANALYSIS_FIELDS = (
     "baseline_years",
     "canopy_closure_year",
     "min_plot_pixels",
+    # Phase 3 inference/persistence fields.  They are outside the acquisition
+    # fingerprint but inside the analysis fingerprint.
+    "bootstrap_n",
+    "bootstrap_seed",
+    "block_size_px",
+    "ci_level",
+    "placebo_n",
+    "placebo_inside_fraction",
+    "placebo_baseline_caliper_std",
+    "min_post_seasons_trend",
+    "drop_threshold_ndvi",
+    "drop_probability",
+    "rain_confound_pp",
+    "mde_multiplier",
 )
 
 
@@ -204,6 +218,20 @@ class AuditConfig:
     smd_good: float = 0.10
     smd_acceptable: float = 0.25
     monsoon_months: tuple[int, ...] = (6, 7, 8, 9, 10, 11)
+
+    # --- Phase 3 inference/persistence fields (analysis-only) ---
+    bootstrap_n: int = 2000
+    bootstrap_seed: int = 20260101
+    block_size_px: int = 5
+    ci_level: float = 0.90
+    placebo_n: int = 200
+    placebo_inside_fraction: float = 0.95
+    placebo_baseline_caliper_std: float = 1.0
+    min_post_seasons_trend: int = 3
+    drop_threshold_ndvi: float = 0.05
+    drop_probability: float = 0.90
+    rain_confound_pp: float = 40.0
+    mde_multiplier: float = 2.8
 
     def __post_init__(self) -> None:
         if self.seasonal_window is None:
@@ -391,6 +419,66 @@ class AuditConfig:
             raise ConfigError("monsoon_months must not contain duplicates.")
         object.__setattr__(self, "monsoon_months", months)
 
+        # --- Phase 3 analysis-only field validation ---
+        object.__setattr__(
+            self, "bootstrap_n", _as_positive_int(self.bootstrap_n, "bootstrap_n")
+        )
+        if self.bootstrap_n < 2:
+            raise ConfigError("bootstrap_n must be at least 2.")
+        seed = _as_positive_int(self.bootstrap_seed, "bootstrap_seed", allow_zero=True)
+        object.__setattr__(self, "bootstrap_seed", seed)
+        object.__setattr__(
+            self, "block_size_px", _as_positive_int(self.block_size_px, "block_size_px")
+        )
+        ci_level = _as_positive_float(self.ci_level, "ci_level")
+        if not 0.0 < ci_level < 1.0:
+            raise ConfigError("ci_level must be strictly between 0 and 1.")
+        object.__setattr__(self, "ci_level", ci_level)
+        object.__setattr__(
+            self, "placebo_n", _as_positive_int(self.placebo_n, "placebo_n")
+        )
+        inside = _as_positive_float(
+            self.placebo_inside_fraction,
+            "placebo_inside_fraction",
+        )
+        if inside > 1.0:
+            raise ConfigError("placebo_inside_fraction must be between 0 and 1.")
+        object.__setattr__(self, "placebo_inside_fraction", inside)
+        object.__setattr__(
+            self,
+            "placebo_baseline_caliper_std",
+            _as_positive_float(
+                self.placebo_baseline_caliper_std, "placebo_baseline_caliper_std"
+            ),
+        )
+        minimum = _as_positive_int(
+            self.min_post_seasons_trend, "min_post_seasons_trend"
+        )
+        if minimum < 2:
+            raise ConfigError("min_post_seasons_trend must be at least 2.")
+        object.__setattr__(self, "min_post_seasons_trend", minimum)
+        object.__setattr__(
+            self,
+            "drop_threshold_ndvi",
+            _as_positive_float(self.drop_threshold_ndvi, "drop_threshold_ndvi"),
+        )
+        probability = _as_positive_float(
+            self.drop_probability, "drop_probability", allow_zero=True
+        )
+        if probability > 1.0:
+            raise ConfigError("drop_probability must be between 0 and 1.")
+        object.__setattr__(self, "drop_probability", probability)
+        object.__setattr__(
+            self,
+            "rain_confound_pp",
+            _as_positive_float(self.rain_confound_pp, "rain_confound_pp", allow_zero=True),
+        )
+        object.__setattr__(
+            self,
+            "mde_multiplier",
+            _as_positive_float(self.mde_multiplier, "mde_multiplier"),
+        )
+
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-ready deep copy of the configuration."""
         payload = asdict(self)
@@ -448,11 +536,41 @@ def analysis_fingerprint(cfg: AuditConfig) -> str:
     return sha256_hex(canonical_json_bytes(cfg.analysis_dict()))
 
 
-def analysis_key(cache_key: str, cfg: AuditConfig) -> str:
-    """First 16 hex characters of the Phase 2 analysis output key."""
-    payload = {
+# Process-local memo of the most recently computed inputs digest per
+# (cache_key, analysis_fingerprint).  ``run_analysis`` registers the digest it
+# computed so that the historical two-argument ``analysis_key`` call still
+# resolves to the exact key that was written to disk.  Callers that need a
+# pure, history-independent result should pass ``inputs_digest`` explicitly.
+_INPUTS_DIGEST_MEMO: dict[tuple[str, str], str] = {}
+
+
+def register_inputs_digest(cache_key: str, cfg: AuditConfig, inputs_digest: str) -> None:
+    """Remember the inputs digest computed by an analysis run."""
+    _INPUTS_DIGEST_MEMO[(str(cache_key), analysis_fingerprint(cfg))] = str(inputs_digest)
+
+
+def analysis_key(
+    cache_key: str,
+    cfg: AuditConfig,
+    inputs_digest: str | None = None,
+) -> str:
+    """First 16 hex characters of the Phase 3 analysis output key.
+
+    The canonical payload is ``{cache_key, analysis_fingerprint, phase: 3,
+    inputs_digest}``.  When ``inputs_digest`` is omitted, the value registered
+    by the most recent in-process analysis run is used; if no run has happened,
+    the digest key is omitted.  This keeps the historical two-argument helper
+    working while making the on-disk key depend on the input files.
+    """
+    if inputs_digest is None:
+        inputs_digest = _INPUTS_DIGEST_MEMO.get(
+            (str(cache_key), analysis_fingerprint(cfg))
+        )
+    payload: dict[str, Any] = {
         "cache_key": str(cache_key),
         "analysis_fingerprint": analysis_fingerprint(cfg),
-        "phase": 2,
+        "phase": 3,
     }
+    if inputs_digest is not None:
+        payload["inputs_digest"] = str(inputs_digest)
     return sha256_hex(canonical_json_bytes(payload))[:16]

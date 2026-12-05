@@ -129,6 +129,100 @@ def render_trajectory_chart(
     return warnings
 
 
+def render_inference_chart(
+    path: str | Path,
+    *,
+    rows: Sequence[Mapping[str, Any]],
+    placebo_rows: Sequence[Mapping[str, Any]],
+    persistence: Mapping[str, Any],
+    cfg: Any,
+) -> list[str]:
+    """Render the Phase 3 inference chart in an isolated child process."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload_path = target.with_name(target.name + ".payload.json")
+    result_path = target.with_name(target.name + ".result.json")
+    temporary = target.with_name(target.name + ".tmp.png")
+    payload = {
+        "kind": "inference",
+        "rows": list(rows),
+        "placebo_rows": list(placebo_rows),
+        "persistence": dict(persistence),
+        "config": {
+            "block_size_px": int(getattr(cfg, "block_size_px", 5)),
+            "bootstrap_n": int(getattr(cfg, "bootstrap_n", 2000)),
+            "bootstrap_seed": int(getattr(cfg, "bootstrap_seed", 0)),
+            "ci_level": float(getattr(cfg, "ci_level", 0.90)),
+            "mde_multiplier": float(getattr(cfg, "mde_multiplier", 2.8)),
+        },
+    }
+    try:
+        payload_path.write_text(
+            json.dumps(payload, default=_json_default, allow_nan=True),
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        return ["CHART_FAILED: could not serialise inference chart payload (%s)" % exc]
+
+    worker = Path(__file__).with_name("chart_worker.py")
+    environment = dict(os.environ)
+    project_root = str(Path(__file__).resolve().parent.parent.parent)
+    environment["PYTHONPATH"] = os.pathsep.join(
+        [project_root, environment.get("PYTHONPATH", "")]
+    ).strip(os.pathsep)
+    warnings: list[str] = []
+    completed = None
+    try:
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(worker),
+                str(payload_path),
+                str(target),
+                str(result_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=CHART_TIMEOUT_S,
+            env=environment,
+        )
+    except subprocess.TimeoutExpired:
+        warnings.append(
+            "CHART_FAILED: inference chart subprocess timed out after %d s"
+            % CHART_TIMEOUT_S
+        )
+    except Exception as exc:
+        warnings.append(
+            "CHART_FAILED: inference chart subprocess could not start (%s)" % exc
+        )
+    finally:
+        if result_path.is_file():
+            try:
+                result = json.loads(result_path.read_text(encoding="utf-8"))
+                for warning in result.get("warnings") or []:
+                    warnings.append(str(warning))
+            except Exception:
+                pass
+        for leftover in (payload_path, result_path, temporary):
+            if leftover.exists():
+                try:
+                    leftover.unlink()
+                except OSError:
+                    pass
+    if completed is not None and completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip().splitlines()
+        suffix = (": " + detail[-1][:200]) if detail else ""
+        warnings.append(
+            "CHART_FAILED: inference chart subprocess exited with code %d%s"
+            % (completed.returncode, suffix)
+        )
+    if not target.is_file() and not any(
+        warning.startswith("CHART_FAILED") for warning in warnings
+    ):
+        warnings.append("CHART_FAILED: inference chart subprocess produced no PNG")
+    return warnings
+
+
 def _as_date(value: Any) -> date | None:
     text = str(value or "")[:10]
     try:
@@ -349,6 +443,196 @@ def make_trajectory_chart(
             control_report.get("quality", "unknown"),
         )
         figure.suptitle("GeoSpectra audit trajectory - Phase 2", fontsize=13)
+        figure.text(0.5, 0.01, footer, ha="center", fontsize=8)
+        figure.tight_layout(rect=(0, 0.03, 1, 0.97))
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(target.name + ".tmp.png")
+        try:
+            figure.savefig(temporary, dpi=110)
+            os.replace(temporary, target)
+        finally:
+            if temporary.exists():
+                try:
+                    temporary.unlink()
+                except OSError:
+                    pass
+        plt.close(figure)
+    except Exception as exc:  # pragma: no cover - chart must never fail the run
+        warnings.append("CHART_FAILED: %s: %s" % (type(exc).__name__, exc))
+        try:
+            plt.close("all")
+        except Exception:
+            pass
+    return warnings
+
+
+def _number(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or number in (float("inf"), float("-inf")):
+        return None
+    return number
+
+
+def make_inference_chart(
+    path: str | Path,
+    *,
+    rows: Sequence[Mapping[str, Any]],
+    placebo_rows: Sequence[Mapping[str, Any]],
+    persistence: Mapping[str, Any],
+    config: Mapping[str, Any],
+) -> list[str]:
+    """Render the four-panel Phase 3 inference chart. Returns warnings."""
+    warnings: list[str] = []
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except Exception as exc:  # pragma: no cover - environment dependent
+        return ["CHART_FAILED: matplotlib unavailable (%s)" % exc]
+
+    try:
+        ordered = sorted(rows, key=lambda row: int(row.get("season_year", 0)))
+        figure, axes = plt.subplots(2, 2, figsize=(14, 10))
+        ax_did, ax_placebo, ax_series, ax_rain = axes.ravel()
+        years = [int(row["season_year"]) for row in ordered]
+
+        # (1) DiD per season with CI bars, zero line and MDE band.
+        plotted = False
+        for year, row in zip(years, ordered):
+            did = _number(row.get("did"))
+            if did is None:
+                continue
+            plotted = True
+            low = _number(row.get("ci_low"))
+            high = _number(row.get("ci_high"))
+            if low is not None and high is not None:
+                ax_did.errorbar(
+                    [year],
+                    [did],
+                    yerr=[[max(0.0, did - low)], [max(0.0, high - did)]],
+                    fmt="o",
+                    color="tab:blue",
+                    capsize=4,
+                )
+            else:
+                ax_did.plot([year], [did], "o", color="tab:blue")
+            mde_value = _number(row.get("mde_80"))
+            if mde_value is not None:
+                ax_did.fill_between(
+                    [year - 0.32, year + 0.32],
+                    [-mde_value, -mde_value],
+                    [mde_value, mde_value],
+                    color="tab:gray",
+                    alpha=0.18,
+                    linewidth=0.0,
+                )
+        ax_did.axhline(0.0, color="black", linewidth=0.8)
+        if plotted:
+            ax_did.set_title("Seasonal DiD with bootstrap CI and MDE band")
+            ax_did.set_ylabel("NDVI DiD (plot - control)")
+            ax_did.set_xlabel("season year")
+        else:
+            _skip(ax_did, "no finite seasonal DiD")
+
+        # (2) Placebo histogram for the latest complete season.
+        latest_year = years[-1] if years else None
+        latest_row = ordered[-1] if ordered else {}
+        observed = _number(latest_row.get("did"))
+        placebo_values = [
+            value
+            for value in (
+                _number(row.get("did"))
+                for row in placebo_rows
+                if latest_year is not None
+                and int(row.get("season_year", 0)) == int(latest_year)
+            )
+            if value is not None
+        ]
+        if placebo_values:
+            ax_placebo.hist(placebo_values, bins=20, color="tab:orange", alpha=0.65)
+            if observed is not None:
+                ax_placebo.axvline(
+                    observed, color="tab:red", linewidth=1.4, label="observed DiD"
+                )
+                ax_placebo.legend(fontsize=7, loc="best")
+            ax_placebo.axvline(0.0, color="black", linewidth=0.8)
+            ax_placebo.set_title("Spatial placebo, season %s" % latest_year)
+            ax_placebo.set_xlabel("pseudo-plot DiD")
+            ax_placebo.set_ylabel("count")
+        else:
+            _skip(ax_placebo, "no accepted placebo pseudo-plots")
+
+        # (3) Seasonal DiD series with the Theil-Sen line when available.
+        x_values = []
+        y_values = []
+        for row in ordered:
+            did = _number(row.get("did"))
+            x_value = _number(row.get("years_since_planting"))
+            if did is None or x_value is None:
+                continue
+            x_values.append(x_value)
+            y_values.append(did)
+        if x_values:
+            ax_series.plot(x_values, y_values, "o-", color="tab:green", linewidth=1.0)
+            trend = (persistence or {}).get("trend") or {}
+            slope = _number(trend.get("slope_per_year"))
+            intercept = _number(trend.get("intercept"))
+            if trend.get("available") and slope is not None and intercept is not None:
+                line_x = [min(x_values), max(x_values)]
+                ax_series.plot(
+                    line_x,
+                    [intercept + slope * value for value in line_x],
+                    "--",
+                    color="tab:red",
+                    linewidth=1.2,
+                    label="Theil-Sen slope %.4f/yr" % slope,
+                )
+                ax_series.legend(fontsize=7, loc="best")
+            ax_series.axhline(0.0, color="black", linewidth=0.8)
+            ax_series.set_title("Seasonal DiD series and trend")
+            ax_series.set_xlabel("years since planting")
+            ax_series.set_ylabel("NDVI DiD")
+        else:
+            _skip(ax_series, "no paired years/DID values")
+
+        # (4) Rainfall anomaly difference with confounded flags.
+        rain_years = []
+        rain_values = []
+        rain_colors = []
+        for row in ordered:
+            value = _number(row.get("rain_anom_diff_pp"))
+            if value is None:
+                continue
+            rain_years.append(int(row["season_year"]))
+            rain_values.append(value)
+            rain_colors.append("tab:red" if row.get("rain_confounded") is True else "tab:cyan")
+        if rain_values:
+            ax_rain.bar(rain_years, rain_values, color=rain_colors)
+            ax_rain.axhline(0.0, color="black", linewidth=0.8)
+            ax_rain.set_title("Rain anomaly difference vs baseline (red = confounded)")
+            ax_rain.set_xlabel("season year")
+            ax_rain.set_ylabel("percentage points")
+        else:
+            _skip(ax_rain, "rainfall comparison unavailable")
+
+        footer = (
+            "block=%d px, n_boot=%d, seed=%d, CI=%.2f; descriptive trajectory "
+            "evidence, not a verdict."
+            % (
+                int(config.get("block_size_px", 5)),
+                int(config.get("bootstrap_n", 2000)),
+                int(config.get("bootstrap_seed", 0)),
+                float(config.get("ci_level", 0.90)),
+            )
+        )
+        figure.suptitle("GeoSpectra audit inference - Phase 3", fontsize=13)
         figure.text(0.5, 0.01, footer, ha="center", fontsize=8)
         figure.tight_layout(rect=(0, 0.03, 1, 0.97))
         target = Path(path)

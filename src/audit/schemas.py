@@ -102,6 +102,44 @@ ANNUAL_SUMMARY_COLUMNS = (
     "rain_prev_monsoon_anom_pct",
 )
 
+# Phase 3 per-season inference table.  One row per complete post-planting
+# season; ``rain_confounded`` is blank when the rainfall comparison is
+# unavailable.
+DID_COLUMNS = (
+    "plot_id",
+    "season_year",
+    "years_since_planting",
+    "phase_mode",
+    "n_plot_pixels",
+    "n_control_pixels",
+    "n_plot_blocks",
+    "n_control_blocks",
+    "plot_change",
+    "control_change",
+    "did",
+    "se",
+    "ci_low",
+    "ci_high",
+    "p_boot_gt0",
+    "bsi_did",
+    "bsi_ci_low",
+    "bsi_ci_high",
+    "mde_80",
+    "placebo_n_used",
+    "placebo_p",
+    "rain_anom_diff_pp",
+    "rain_confounded",
+)
+
+# Phase 3 spatial placebo draws.  One row per accepted pseudo-plot and season.
+PLACEBO_COLUMNS = (
+    "pseudo_plot_id",
+    "offset_row",
+    "offset_col",
+    "season_year",
+    "did",
+)
+
 BOUNDARY_REPORT_KEYS = (
     "plot_id",
     "source_format",
@@ -649,6 +687,64 @@ def validate_audit_result(payload: Mapping[str, Any]) -> list[str]:
     ):
         if payload.get(key) is not None and not isinstance(payload.get(key), Mapping):
             problems.append("AuditResult.%s must be null or an object." % key)
+
+    # Phase 3 additive validation: accept the new sections without changing the
+    # meaning of any Phase 1/2 key.
+    inference = payload.get("inference")
+    if isinstance(inference, Mapping):
+        for key in (
+            "method",
+            "metric",
+            "ci_level",
+            "n_boot",
+            "seed",
+            "block_size_px",
+            "seasons",
+            "pretrend",
+            "placebo",
+            "rainfall_adjustment",
+            "warnings",
+        ):
+            if key not in inference:
+                problems.append("AuditResult.inference is missing key: %s" % key)
+        if inference.get("metric") not in (None, "ndvi"):
+            problems.append("AuditResult.inference.metric must be 'ndvi'.")
+        if inference.get("method") not in (
+            None,
+            "seasonal_composite_did_spatial_block_bootstrap",
+        ):
+            problems.append("AuditResult.inference.method is not recognised.")
+        seasons = inference.get("seasons")
+        if seasons is not None and not isinstance(seasons, list):
+            problems.append("AuditResult.inference.seasons must be a list.")
+        elif isinstance(seasons, list):
+            for index, row in enumerate(seasons):
+                if not isinstance(row, Mapping):
+                    problems.append(
+                        "AuditResult.inference.seasons[%d] must be an object." % index
+                    )
+                    break
+                missing = [column for column in DID_COLUMNS if column not in row]
+                if missing:
+                    problems.append(
+                        "AuditResult.inference.seasons[%d] is missing key: %s"
+                        % (index, missing[0])
+                    )
+                    break
+        if "pretrend" in inference and not isinstance(inference["pretrend"], Mapping):
+            problems.append("AuditResult.inference.pretrend must be an object.")
+        if "placebo" in inference and not isinstance(inference["placebo"], Mapping):
+            problems.append("AuditResult.inference.placebo must be an object.")
+        if "warnings" in inference and not isinstance(inference["warnings"], list):
+            problems.append("AuditResult.inference.warnings must be a list.")
+    persistence = payload.get("persistence")
+    if isinstance(persistence, Mapping):
+        for key in ("available", "trend", "series", "declines", "changepoint", "hansen"):
+            if key not in persistence:
+                problems.append("AuditResult.persistence is missing key: %s" % key)
+        if "series" in persistence and not isinstance(persistence["series"], list):
+            problems.append("AuditResult.persistence.series must be a list.")
+
     verdict = payload.get("verdict")
     if verdict is not None:
         if not isinstance(verdict, Mapping):

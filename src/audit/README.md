@@ -1,11 +1,12 @@
-# GeoSpectra audit engine - Phase 1 and Phase 2
+# GeoSpectra audit engine - Phase 1, Phase 2 and Phase 3
 
 Phase 1 turns a legal plot boundary and a plantation date into a cached,
 analysis-ready data stack. Phase 2 turns that cache into descriptive zonal time
 series, a baseline-matched control, seasonal composites, an annual summary with
-rainfall context, and a chart. Phase 2 does not compute confidence intervals,
-rainfall adjustment, persistence, breakpoints, classification, encroachment or
-verdicts; those remain later phases.
+rainfall context, and a chart. Phase 3 adds seasonal difference-in-differences
+inference with a spatial block bootstrap, a spatial placebo, a pre-trend check,
+persistence statistics and a Hansen context summary. It still does not produce a
+classification, encroachment metric or legal verdict; those remain later phases.
 
 The package is deliberately additive. It lives under `src/audit/`, reuses the
 proven helpers in `src/data/download_data.py`, and does not modify the existing
@@ -183,16 +184,21 @@ data/audit/<plot_id>/analysis/<analysis_key>/
   series/s2_series.csv
   series/s1_series.csv                # omitted if Sentinel-1 is unavailable
   series/annual_summary.csv
+  series/did_seasons.csv              # Phase 3: seasonal DiD table
+  series/placebo_dids.csv             # Phase 3: spatial placebo draws
   composites/season_<year>.tif        # ndvi, bsi, ndbi, n_obs
+  persistence/persistence.json        # Phase 3: trend/decline/changepoint/Hansen
   charts/trajectory.png               # descriptive four-panel chart
+  charts/inference.png                # Phase 3: DiD/placebo/trend/rain chart
   analysis_manifest.json              # written last; completion marker
 data/audit/<plot_id>/audit_result.json
 ```
 
 `<analysis_key>` is the first 16 hex characters of
-`sha256(canonical_json({cache_key, analysis_fingerprint, phase: 2}))`. Analysis
-thresholds are outside the acquisition fingerprint, so they never invalidate
-the Phase 1 cache.
+`sha256(canonical_json({cache_key, analysis_fingerprint, phase: 3,
+inputs_digest}))`. Analysis thresholds and Phase 3 fields are outside the
+acquisition fingerprint, so they never invalidate the Phase 1 cache. The
+lightweight input digest is documented in contract 2.22.
 
 ### What Phase 2 does
 
@@ -235,11 +241,11 @@ All Phase 2 keys are validated by `AuditConfig` and may be supplied through
 
 ### Phase 2 limitations
 
-* Outputs are descriptive. There are no confidence intervals, rainfall
-  adjustments, persistence tests, breakpoints, classifications, encroachment
-  metrics or verdicts.
-* The annual summary compares seasons to the mean baseline season; it is not a
-  formal difference-in-differences estimator.
+* Phase 2 outputs are descriptive. Confidence intervals, persistence tests,
+  breakpoints and the spatial placebo are added only by Phase 3; neither phase
+  emits a classification, encroachment metric or verdict.
+* The annual summary compares seasons to the mean baseline season; Phase 2 is
+  not a formal difference-in-differences estimator (Phase 3 adds one).
 * The control is a baseline-matched ring sample, not a randomised counterfactual.
 * Rainfall is context only and never changes NDVI values.
 * If Matplotlib, NumPy or GDAL crashes inside a C call on a particular Windows
@@ -247,6 +253,110 @@ All Phase 2 keys are validated by `AuditConfig` and may be supplied through
   rest of the analysis is unaffected. The inspector treats that as consistent.
 * Sentinel-2 at 10 m cannot resolve individual saplings. Early-year output is a
   greening trajectory relative to baseline and control.
+
+## Phase 3 inference and persistence
+
+Phase 3 runs on top of the same cache and analysis folder. The `build_series`
+CLI defaults to `--phase 3`, so one command produces Phase 2 and Phase 3
+together. Use `--phase 2` for the historical descriptive-only output.
+
+```powershell
+# Plan both phases without writing anything
+& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.build_series `
+    --plot plots/_example/plot.json --out-root data/audit --phase 3 --dry-run
+
+# Build Phase 2 + Phase 3
+& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.build_series `
+    --plot plots/_example/plot.json --out-root data/audit --phase 3
+```
+
+`inspect_analysis` prints the new inference and persistence tables and checks
+the new output files and input hashes. A complete Phase 3 folder prints
+`Phase: 3`, the `inputs_digest`, the per-season DiD table, pre-trend, placebo,
+trend, declines, changepoint and Hansen summary. Exit codes are unchanged:
+`0` consistent, `1` inconsistency (including a changed input or a tampered
+output), `2` no usable analysis.
+
+### What Phase 3 does
+
+1. Re-read `baseline/baseline_features.tif`, `control/control_pixels.tif` and
+   the seasonal composites.
+2. For every complete post-planting season, difference each pixel's composite
+   index from its baseline value, then compute the plot-minus-control mean
+   difference-in-differences (DiD).
+3. Bootstrap whole 50 m spatial blocks independently in the plot and control,
+   using one seeded generator. Derive the standard error, percentile confidence
+   interval, probability the effect is above zero, and an MDE approximation.
+4. Run a spatial placebo by translating the real plot pixel set over usable
+   control candidates, rejecting overlaps, out-of-bounds shifts and poorly
+   matched baselines.
+5. Compare the first and last baseline composites for a pre-trend violation.
+6. Build persistence statistics from the same aligned bootstrap draws:
+   Theil-Sen slope with interval, Mann-Kendall p-value, sustained/positive
+   shares, decline candidates, and a single-changepoint permutation test.
+7. Summarise Hansen tree-cover loss inside the plot mask, separated into loss
+   after planting and loss in the planting year.
+8. Render `charts/inference.png` in the isolated child process and update
+   `audit_result.json` with additive `inference` and `persistence` sections.
+
+Phase 3 does **not** fit a rainfall regression: control differencing removes
+rainfall shared by plot and control, and the anomaly difference is a
+confounding flag only. The changepoint, trend and decline tests are descriptive
+evidence, not a verdict.
+
+### Phase 3 outputs
+
+| File | Contents |
+|---|---|
+| `series/did_seasons.csv` | One row per season: pixel/block counts, plot/control change, DiD, SE, CI, p(>0), BSI DiD, MDE, placebo and rainfall columns |
+| `series/placebo_dids.csv` | One row per accepted pseudo-plot and season: offsets, season and placebo DiD |
+| `persistence/persistence.json` | Series, Theil-Sen/Mann-Kendall trend, sustained and positive shares, declines, changepoint, Hansen context and notes |
+| `charts/inference.png` | DiD with CI/MDE, placebo histogram, trend line and rainfall anomaly bars |
+| `audit_result.json` | Additive `inference` and `persistence` sections; `run.phase_completed = 3` |
+
+The manifest also records `phase`, `inputs_digest`, `input_hashes` and
+`scene_files`. A changed input selects a new analysis key, and an existing
+folder is only reused when every output hash, lightweight input hash and used
+scene hash still match.
+
+### Phase 3 configuration
+
+| Key | Default | Purpose |
+|---|---|---|
+| `bootstrap_n` | `2000` | Bootstrap draws and changepoint permutations |
+| `bootstrap_seed` | `20260101` | Single seed for every random step |
+| `block_size_px` | `5` | Spatial block edge (5 px = 50 m at 10 m) |
+| `ci_level` | `0.90` | Two-sided percentile interval level |
+| `placebo_n` | `200` | Target number of accepted pseudo-plots |
+| `placebo_inside_fraction` | `0.95` | Minimum usable-control fraction |
+| `placebo_baseline_caliper_std` | `1.0` | Baseline-NDVI caliper |
+| `min_post_seasons_trend` | `3` | Minimum seasons for a trend |
+| `drop_threshold_ndvi` | `0.05` | Decline magnitude threshold |
+| `drop_probability` | `0.90` | Decline probability threshold |
+| `rain_confound_pp` | `40.0` | Rainfall anomaly-difference flag |
+| `mde_multiplier` | `2.8` | MDE = multiplier * bootstrap SE |
+
+All Phase 3 keys are validated, are outside the acquisition fingerprint and
+inside `analysis_fingerprint`. The acquisition fingerprint and Phase 1 cache
+key are unchanged; existing caches remain reusable.
+
+### Phase 3 limitations
+
+* The block bootstrap is a spatial approximation, not a geostatistical model.
+  Residual autocorrelation below the 50 m block scale is not modelled.
+* A handful of post-planting seasons gives weak trend tests. Theil-Sen and
+  Mann-Kendall are descriptive evidence, not proof of a trajectory.
+* The spatial placebo is limited by the available control ring. If fewer than
+  20 pseudo-plots survive, the season is marked unavailable and no p-value is
+  reported.
+* Hansen only flags loss on pixels with tree cover in 2000; it cannot see new
+  saplings on bare or agricultural land.
+* Rainfall is not adjusted for. With a short series a fitted coefficient would
+  be confounded with the treatment trend.
+* Identical inputs, configuration and seed produce byte-identical CSV/JSON
+  analysis files; chart bytes are not part of that guarantee.
+* No sapling-level, canopy-cover, classification, encroachment or legal verdict
+  is produced.
 
 ## Contracts
 

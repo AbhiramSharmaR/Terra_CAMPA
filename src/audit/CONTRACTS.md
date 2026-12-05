@@ -432,9 +432,16 @@ baseline_years, canopy_closure_year, min_plot_pixels
 analysis_key = sha256(canonical_json({
   "cache_key": "<full phase-1 cache key>",
   "analysis_fingerprint": "<sha256>",
-  "phase": 2
+  "phase": 3,
+  "inputs_digest": "<sha256 of the lightweight inputs>"
 }))[:16]
 ```
+
+`phase` is `3` even when `run_analysis(..., phase=2)` is used, so an existing
+folder can be upgraded in place. `inputs_digest` is omitted only by the pure
+two-argument `analysis_key(cache_key, cfg)` helper before any run has registered
+its digest. See contract 2.22 for the digest definition and for the historical
+two-argument compatibility rule.
 
 Outputs are written under:
 
@@ -673,3 +680,265 @@ no usable analysis. It never uses the network.
   processing keeps composite memory bounded.
 * No confidence intervals, rainfall adjustment, persistence, breakpoints,
   classification, encroachment or verdicts are produced in Phase 2.
+
+# Phase 3 inference and persistence contracts (additive)
+
+Phase 3 consumes the Phase 2 baseline, control pixels and seasonal composites
+and adds a seasonal difference-in-differences (DiD) estimator with a spatial
+block bootstrap, a spatial placebo, a pre-trend check, persistence statistics,
+a Hansen context summary, two CSV tables, one JSON file and an inference chart.
+It is deliberately descriptive and decision-support only: it does not produce a
+classification, encroachment metric or legal verdict.
+
+All Phase 3 configuration fields are outside the acquisition fingerprint and
+inside `analysis_fingerprint`. Changing them never invalidates a Phase 1 cache.
+
+## 2.22 Input digests, staleness and the analysis key
+
+Every analysis records the exact lightweight inputs it read. The lightweight
+set is:
+
+```
+cache/<key16>/acquisition_manifest.json
+cache/<key16>/s2/index.json
+cache/<key16>/s1/index.json
+cache/<key16>/rainfall/chirps_monthly.csv
+cache/<key16>/plot_mask.tif
+cache/<key16>/worldcover/worldcover_gs.tif
+cache/<key16>/hansen/hansen_gfc.tif
+boundary.geojson
+```
+
+Paths are forward-slash relative to the plot directory, so a moved analysis
+folder still verifies. A missing file is recorded with a `null` hash; a later
+appearance therefore changes the digest.
+
+```
+inputs_digest = sha256(canonical_json(sorted([[relative_path, sha256|null]])))
+```
+
+The unscene SHA-256 values live in the analysis manifest under
+`input_hashes`, and the individual scene files used by the phase live under
+`scene_files`:
+
+```json
+{
+  "cache/<key16>/s2/<scene>.tif": {
+    "sha256": "<sha256>",
+    "size": 1528,
+    "mtime_ns": 1796462374139400800
+  }
+}
+```
+
+A sidecar `analysis/_input_hash_cache.json` caches `(size, mtime_ns)` to
+SHA-256 so repeated runs do not re-hash large scenes. A cache error is ignored;
+it only costs time. `analysis_manifest.json` gains:
+
+```json
+{
+  "phase": 3,
+  "inputs_digest": "<sha256>",
+  "input_hashes": {"<relative path>": "<sha256 or null>"},
+  "scene_files": {"<relative path>": {"sha256": "...", "size": 0, "mtime_ns": 0}}
+}
+```
+
+A run is `up_to_date` only when all output hashes verify, the manifest phase is
+at least the requested phase, the lightweight digest still matches, and every
+recorded scene still has the same size, mtime and SHA-256. Any change selects a
+new analysis folder because the digest is part of `analysis_key`.
+
+`analysis_key(cache_key, cfg)` remains callable with two arguments for
+backward compatibility. The most recent in-process run registers its digest in
+a process-local memo, so the two-argument helper resolves to the same key that
+was written to disk. A caller that needs a history-independent answer must pass
+`inputs_digest` explicitly.
+
+Code: `inputs.collect_lightweight_hashes`, `inputs.verify_lightweight_inputs`,
+`inputs.verify_scene_inputs`, `config.register_inputs_digest`,
+`build_series._analysis_is_current`.
+
+## 2.23 Seasonal DiD (`series/did_seasons.csv`)
+
+One row per complete post-planting season with a composite. Columns are exactly
+`schemas.DID_COLUMNS`:
+
+```
+plot_id, season_year, years_since_planting, phase_mode,
+n_plot_pixels, n_control_pixels, n_plot_blocks, n_control_blocks,
+plot_change, control_change, did, se, ci_low, ci_high, p_boot_gt0,
+bsi_did, bsi_ci_low, bsi_ci_high, mde_80, placebo_n_used, placebo_p,
+rain_anom_diff_pp, rain_confounded
+```
+
+Definitions:
+
+* `change = composite_index - baseline_index` per pixel, only where both are
+  finite and `n_obs >= 1`.
+* `did = mean(plot change) - mean(control change)`.
+* Blocks are grid-aligned `block_size_px` squares (5 px = 50 m at 10 m).
+  Plot and control blocks are resampled independently with replacement.
+  Group means use `sum(block sums) / sum(block counts)`, so unequal block sizes
+  remain weighted correctly.
+* `se` is the sample standard deviation of the bootstrap draws.
+  `ci_low`/`ci_high` are the percentile interval at `ci_level`.
+  `p_boot_gt0` is the share of finite draws strictly above zero.
+* Fewer than three blocks in either group makes `se`, `ci_low`, `ci_high` and
+  `p_boot_gt0` null and records a warning. `did` itself is still reported.
+* `mde_80 = mde_multiplier * se` (a normal-approximation minimum detectable
+  effect, not a power calculation).
+* `bsi_did` and its interval use the same estimator on BSI.
+* Rainfall is not regressed. `rain_anom_diff_pp` is the season anomaly minus
+  the most recent baseline-season anomaly, preferring the previous-monsoon
+  anomaly and falling back to the season-window anomaly. `rain_confounded` is
+  true when `abs(difference) > rain_confound_pp`. A missing comparison is
+  blank in CSV and null in JSON.
+
+Draws are generated from one seeded `numpy.random.Generator` created from
+`bootstrap_seed`. Identical inputs and configuration therefore create
+byte-identical CSVs.
+
+Code: `inference.run_inference`, `inference.write_did_seasons`,
+`stats.block_bootstrap_mean_diff`, `stats.percentile_ci`.
+
+## 2.24 Spatial placebo (`series/placebo_dids.csv`)
+
+The real plot pixel set is translated by integer offsets. A pseudo-plot is
+accepted only when:
+
+* every pixel stays inside the raster;
+* it does not overlap the real plot;
+* at least `placebo_inside_fraction` of its pixels land on usable control
+  candidates (codes 1/2) with finite baseline NDVI;
+* its baseline-NDVI mean is within
+  `placebo_baseline_caliper_std * max(plot_sd, control_min_feature_sd)` of the
+  real plot mean.
+
+Any pseudo-plot pixel is removed from the control set for that pseudo-plot.
+`placebo_p` is the two-sided empirical p-value
+`(1 + #{|placebo DiD| >= |observed DiD|}) / (1 + n_used)`. If fewer than
+`PLACEBO_MIN_USED` (20) pseudo-plots survive, the season is marked unavailable
+and `placebo_p` is null.
+
+`series/placebo_dids.csv` columns are exactly
+`schemas.PLACEBO_COLUMNS`: `pseudo_plot_id, offset_row, offset_col,
+season_year, did`.
+
+Code: `inference._build_placebo_pool`, `inference._placebo_search`.
+
+## 2.25 Pre-trend check
+
+The first and last baseline-season composites are differenced inside the plot
+and control masks. The DiD is bootstrapped with the same block scheme. A
+violation is flagged when the interval excludes zero. The section is
+unavailable with fewer than two baseline seasons, a missing composite, or too
+few blocks.
+
+## 2.26 Persistence (`persistence/persistence.json`)
+
+Built from the finite seasonal DiD rows and the aligned bootstrap draws.
+
+```json
+{
+  "available": true,
+  "reason": null,
+  "series": [{"season_year": 2022, "years_since_planting": 0.66, "did": 0.01,
+              "ci_low": -0.02, "ci_high": 0.04, "stationary_positive": false,
+              "has_draws": true}],
+  "trend": {
+    "available": true, "reason": null, "n_seasons": 5,
+    "min_post_seasons_trend": 3, "slope_per_year": 0.01, "intercept": 0.0,
+    "slope_ci_low": 0.0, "slope_ci_high": 0.02,
+    "mk_S": 10.0, "mk_tau": 1.0, "mk_p": 0.01, "mk_method": "normal_approximation"
+  },
+  "sustained_share": 0.6,
+  "positive_share": 0.8,
+  "declines": [{"from_year": 2024, "to_year": 2025, "drop": 0.06,
+                "p_drop": 0.99, "flagged": true}],
+  "changepoint": {"available": true, "index": 3, "split_year": 2025,
+                  "shift": -0.05, "p": 0.02,
+                  "method": "single_changepoint_sse_permutation"},
+  "hansen": {"available": false, "reason": "hansen_gfc.tif is not present in the cache"},
+  "config": {"min_post_seasons_trend": 3, "drop_threshold_ndvi": 0.05,
+             "drop_probability": 0.9},
+  "notes": ["..."]
+}
+```
+
+* `trend` needs at least `min_post_seasons_trend` seasons. The slope is
+  Theil-Sen. `mk_S`, `mk_tau` and `mk_p` are Mann-Kendall (exact permutation for
+  `n <= 8`, tie-corrected normal approximation above). The slope interval is
+  the percentile interval of per-draw Theil-Sen slopes over the *same* aligned
+  bootstrap draws as the seasonal inference; it is null if any trend season
+  lacks draws.
+* `sustained_share` is the share of seasons whose DiD interval lies entirely
+  above zero. `positive_share` is the share with a positive point estimate.
+* A decline candidate compares each season with the best earlier finite DiD.
+  It is flagged when `drop >= drop_threshold_ndvi` and
+  `p_drop >= drop_probability`, where `p_drop` is the probability that the best
+  earlier draw exceeds the current draw.
+* The changepoint minimises the summed squared error of two means with at least
+  two observations per side. Its p-value is an exact permutation test for
+  `n <= 8` and otherwise uses `bootstrap_n` shuffles. Fewer than five seasons
+  makes it unavailable.
+* Hansen reports tree-cover loss inside the plot mask by loss year, split into
+  loss after planting and loss in the planting year. Hansen only sees pixels
+  with tree cover in 2000, so it cannot detect new saplings on bare or
+  agricultural land.
+
+Code: `persistence.build_persistence`, `stats.theil_sen`,
+`stats.mann_kendall`, `stats.single_changepoint`.
+
+## 2.27 Inference chart (`charts/inference.png`)
+
+Four panels: seasonal DiD with bootstrap CI and MDE band; spatial-placebo
+histogram for the latest season; DiD series with the Theil-Sen line; rainfall
+anomaly difference bars with confounded seasons in red. Rendering uses the same
+isolated child process and temporary-then-`os.replace` policy as the Phase 2
+chart. A crash is a `CHART_FAILED` warning, not a failed run.
+
+Code: `charts.render_inference_chart`, `charts.make_inference_chart`,
+`chart_worker`.
+
+## 2.28 Phase 3 configuration
+
+| Key | Default | Purpose |
+|---|---|---|
+| `bootstrap_n` | `2000` | Block-bootstrap draws and changepoint permutations |
+| `bootstrap_seed` | `20260101` | Single seed for all Phase 3 randomness |
+| `block_size_px` | `5` | Spatial block edge in pixels (50 m at 10 m) |
+| `ci_level` | `0.90` | Two-sided percentile interval level |
+| `placebo_n` | `200` | Target accepted pseudo-plots |
+| `placebo_inside_fraction` | `0.95` | Minimum usable-control fraction |
+| `placebo_baseline_caliper_std` | `1.0` | Baseline-NDVI matching caliper |
+| `min_post_seasons_trend` | `3` | Minimum seasons for a trend |
+| `drop_threshold_ndvi` | `0.05` | Decline magnitude threshold |
+| `drop_probability` | `0.90` | Decline probability threshold |
+| `rain_confound_pp` | `40.0` | Rainfall anomaly-difference flag |
+| `mde_multiplier` | `2.8` | MDE = multiplier * bootstrap SE |
+
+Validation rejects non-positive integers, `ci_level` outside `(0, 1)`,
+`placebo_inside_fraction` above 1, `min_post_seasons_trend` below 2, and
+`drop_probability` above 1.
+
+## 2.29 Phase 3 failure policy and limitations
+
+* Missing lightweight or scene inputs never fail the run; they change
+  `inputs_digest`, and a later `inspect_analysis` reports the exact mismatch.
+* A source that is not `ok` still degrades gracefully, exactly as in Phase 2.
+* A Phase 3 run with fewer than two post-planting seasons still completes:
+  trend, changepoint and placebo sections record `available: false` with a
+  reason.
+* All randomness comes from one seeded generator. The analysis is
+  deterministic for identical inputs, configuration and seed.
+* Block bootstrap is a spatial approximation, not a geostatistical model.
+  Residual spatial autocorrelation below the 50 m block scale is not modelled.
+* A handful of post-planting seasons gives weak trend tests. Theil-Sen and
+  Mann-Kendall results are descriptive evidence, not a verdict.
+* No rainfall regression is fitted. Control differencing removes shared
+  rainfall; the anomaly difference is only a confounding flag.
+* No sapling-level, canopy-cover or forest-classification claim is made.
+* `audit_result.json` gains additive `inference` and `persistence` sections and
+  `run.phase_completed = 3`. `validate_audit_result` checks their required keys
+  and every `DID_COLUMNS` entry but leaves Phase 1/2 keys unchanged.
