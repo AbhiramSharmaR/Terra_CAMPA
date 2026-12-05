@@ -486,10 +486,11 @@ def _print_changes(audit_result: Mapping[str, Any], analysis_dir: Path) -> None:
             totals.get("change_area_ha"),
         )
     )
+    classes_list = summary.get("classes") or []
     print(
         "  classes=%s persistence_min=%s recovery=%s min_patch=%s"
         % (
-            calibration.get("n_accepted"),
+            len(classes_list) if classes_list else "n/a",
             persistence.get("min_consecutive"),
             persistence.get("recovery_consecutive"),
             cleaning.get("min_patch_px"),
@@ -533,6 +534,58 @@ def _print_changes(audit_result: Mapping[str, Any], analysis_dir: Path) -> None:
             print("  changes.geojson: %d feature(s) parsed OK" % n_features)
     else:
         print("  changes.geojson: missing")
+
+
+def _print_verdict(audit_result: Mapping[str, Any]) -> None:
+    """Print the Phase 5 verdict summary if present."""
+    verdict = audit_result.get("verdict")
+    if not isinstance(verdict, Mapping):
+        return
+    state = verdict.get("state")
+    if state is None:
+        return
+    print("Verdict (Phase 5):")
+    print(
+        "  state=%s confidence=%s label=%s phase_mode=%s"
+        % (
+            state,
+            verdict.get("confidence"),
+            verdict.get("confidence_label"),
+            verdict.get("phase_mode"),
+        )
+    )
+    headline = verdict.get("headline")
+    if headline:
+        print("  headline: %s" % headline)
+    for reason in verdict.get("reasons") or []:
+        print("  reason: %s" % reason)
+    evidence = verdict.get("evidence") or []
+    for item in evidence[:5]:
+        if not isinstance(item, Mapping):
+            continue
+        print(
+            "  evidence [%s/%s]: %s = %s"
+            % (
+                item.get("type"),
+                item.get("supports"),
+                item.get("statement"),
+                item.get("value"),
+            )
+        )
+    trace = verdict.get("decision_trace") or []
+    if trace:
+        print("  decision_trace (%d checks):" % len(trace))
+        for entry in trace:
+            if not isinstance(entry, Mapping):
+                continue
+            print(
+                "    [%s] %s: %s"
+                % (
+                    "PASS" if entry.get("passed") else "FAIL",
+                    entry.get("check"),
+                    entry.get("reason") or entry.get("value"),
+                )
+            )
 
 
 def inspect_analysis(plot_dir: str | Path) -> int:
@@ -676,18 +729,53 @@ def inspect_analysis(plot_dir: str | Path) -> int:
             audit_result = {}
     _print_changes(audit_result, analysis_dir)
 
+    # Print verdict if present (Phase 5).
+    _print_verdict(audit_result)
+
     chart_path = analysis_dir / "charts" / "trajectory.png"
     chart_failed = any(
         str(warning).startswith("CHART_FAILED")
+        and "trajectory" in str(warning).lower()
+        for warning in manifest.get("warnings") or []
+    )
+    # Also match generic CHART_FAILED that doesn't name a specific chart.
+    chart_failed_generic = any(
+        str(warning).startswith("CHART_FAILED")
+        and "inference" not in str(warning).lower()
+        and "changes" not in str(warning).lower()
         for warning in manifest.get("warnings") or []
     )
     if chart_path.is_file():
-        print("Chart: %s" % chart_path)
-    elif chart_failed:
-        print("Chart: missing (a chart failure is recorded in the manifest).")
+        print("Chart (trajectory): %s" % chart_path)
+    elif chart_failed or chart_failed_generic:
+        print("Chart (trajectory): missing (CHART_FAILED recorded in manifest).")
     else:
-        print("Chart: %s (missing)" % chart_path)
+        print("Chart (trajectory): %s (missing)" % chart_path)
         consistency.append("charts/trajectory.png is missing")
+
+    if int(manifest.get("phase", 2)) >= 3:
+        inference_chart = analysis_dir / "charts" / "inference.png"
+        inference_chart_failed = any(
+            str(warning).startswith("CHART_FAILED")
+            and "inference" in str(warning).lower()
+            for warning in manifest.get("warnings") or []
+        )
+        if inference_chart.is_file():
+            print("Chart (inference): %s" % inference_chart)
+        elif inference_chart_failed:
+            print("Chart (inference): missing (CHART_FAILED recorded in manifest).")
+
+    if int(manifest.get("phase", 2)) >= 4:
+        changes_chart = analysis_dir / "charts" / "changes.png"
+        changes_chart_failed = any(
+            str(warning).startswith("CHART_FAILED")
+            and "changes" in str(warning).lower()
+            for warning in manifest.get("warnings") or []
+        )
+        if changes_chart.is_file():
+            print("Chart (changes): %s" % changes_chart)
+        elif changes_chart_failed:
+            print("Chart (changes): missing (CHART_FAILED recorded in manifest).")
 
     if consistency:
         print("Inconsistency detected:", file=sys.stderr)

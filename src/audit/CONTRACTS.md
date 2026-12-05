@@ -942,3 +942,352 @@ Validation rejects non-positive integers, `ci_level` outside `(0, 1)`,
 * `audit_result.json` gains additive `inference` and `persistence` sections and
   `run.phase_completed = 3`. `validate_audit_result` checks their required keys
   and every `DID_COLUMNS` entry but leaves Phase 1/2 keys unchanged.
+
+# Phase 4 pixel-level change detection and cover-state mix (additive)
+
+Phase 4 consumes the Phase 3 analysis and adds pixel-level change detection,
+descriptive cover-state fractions, an encroachment GeoJSON and a changes chart.
+All Phase 4 outputs are descriptive evidence for field triage. Every threshold
+is an **uncalibrated starting value** and must not be treated as a legally
+binding classification criterion.
+
+## 2.30 Phase 4 configuration
+
+All Phase 4 keys are **analysis-only** (outside the acquisition fingerprint,
+inside `analysis_fingerprint`). Changing them never invalidates a Phase 1 cache.
+Every threshold is an uncalibrated starting value.
+
+| Key | Default | Purpose |
+|---|---|---|
+| `change_min_consecutive` | `3` | Seasons a class must persist before it qualifies |
+| `change_ndvi_drop` | `0.10` | Minimum control-adjusted NDVI drop for bare/loss class |
+| `change_builtup_ndvi_drop` | `0.08` | Minimum NDVI drop component for built-up-like class |
+| `change_ndbi_rise` | `0.05` | Minimum control-adjusted NDBI rise for built-up-like |
+| `change_bsi_rise` | `0.05` | Minimum control-adjusted BSI rise for bare-or-cleared |
+| `change_z_min` | `2.0` | Z-score gate on control-adjusted NDVI deviation |
+| `change_sigma_floor` | `0.02` | Floor on the robust NDVI scale estimate |
+| `change_min_patch_px` | `4` | Minimum 8-connected patch size (smaller patches removed) |
+| `change_min_baseline_obs` | `2` | Per-pixel baseline minimum observations |
+| `s1_support_vv_db` | `1.0` | Sentinel-1 VV baseline-minus-season drop (dB) for support |
+| `change_recovery_consecutive` | `3` | Clear seasons needed to end persistence |
+| `change_pseudo_n` | `200` | Target pseudo-plots for the change calibration |
+| `cover_ndvi_dense` | `0.60` | NDVI threshold for dense vegetation |
+| `cover_ndvi_moderate` | `0.40` | NDVI threshold for moderate vegetation |
+| `cover_ndvi_sparse` | `0.20` | NDVI threshold for sparse vegetation |
+| `cover_bare_bsi_min` | `0.15` | BSI floor for bare soil |
+| `cover_builtup_ndbi_min` | `0.05` | NDBI floor for built-up |
+
+## 2.31 Change detection output (`changes/`)
+
+Five files are written inside the analysis folder:
+
+| File | Contents |
+|---|---|
+| `changes/change_class.tif` | uint8, one band `change_class`; values 0 (none), 1 (built_up_like), 2 (bare_or_cleared), 3 (vegetation_loss_other), 255 (not evaluated); nodata 255 |
+| `changes/change_first_date.tif` | uint32, one band `change_first_date_yyyymmdd`; 0 = never detected; nodata 0 |
+| `changes/persists.tif` | uint8, one band `persists_to_end`; 1 = still active, 0 = recovered; 255 = not evaluated |
+| `changes/changes.geojson` | WGS-84 FeatureCollection; one polygon per persistent change cluster with properties listed below |
+| `changes/changes_summary.json` | Full summary including per-season counts, persistence config, calibration, S1 and Hansen metadata |
+
+Change classes are mutually exclusive and assigned in priority order:
+built_up_like → bare_or_cleared → vegetation_loss_other.
+
+GeoJSON polygon properties:
+
+```
+plot_id, change_class, change_class_code, first_change_date,
+persists, area_ha, n_pixels, seasons_detected,
+s1_vv_drop_db, s1_support,
+hansen_loss_pixels_after_planting, hansen_planting_year_pixels,
+hansen_loss_area_ha, hansen_mean_treecover2000
+```
+
+## 2.32 `CHANGE_CLASSES` enumeration
+
+```python
+CHANGE_CLASSES = ("none", "built_up_like", "bare_or_cleared", "vegetation_loss_other")
+CHANGE_CLASS_CODES = {"none": 0, "built_up_like": 1, "bare_or_cleared": 2, "vegetation_loss_other": 3}
+CHANGE_NOT_EVALUATED = 255
+```
+
+Code: `changes.CHANGE_CLASSES`, `changes.CHANGE_CLASS_CODES`,
+`changes.CHANGE_NOT_EVALUATED`.
+
+## 2.33 Cover-state mix (`series/cover_fractions.csv`)
+
+One row per season and region. Columns are exactly `schemas.COVER_COLUMNS`:
+
+```
+plot_id, season_year, region, n_pixels, n_valid_pixels,
+dense_vegetation_fraction, moderate_vegetation_fraction,
+sparse_vegetation_fraction, bare_soil_fraction,
+built_up_fraction, other_fraction
+```
+
+Cover states are assigned by precedence: built_up (NDBI >= cover_builtup_ndbi_min)
+→ bare_soil (BSI >= cover_bare_bsi_min) → dense/moderate/sparse/other by NDVI tier.
+One pixel has exactly one cover state.
+
+Code: `cover.classify_cover`, `cover.build_cover_rows`,
+`cover.write_cover_fractions`.
+
+## 2.34 Change calibration
+
+The pseudo-plot calibration translates the real plot footprint over the
+control ring and counts how often the same detector flags a translated
+footprint. It measures the **detector's false-alarm tendency on unchanged
+land** under real noise. `change_pseudo_n` is the target number of accepted
+pseudo-plots; the actual count may be lower. `observed_percentile_in_placebo`
+is `100 * share of placebo fractions <= observed fraction`; a high percentile
+means the observed change fraction is unusual among unchanged control land.
+
+**Key calibration limitations:**
+
+* The pseudo-plot rate is an **upper bound on false-alarm rate** because control
+  land is already filtered by baseline matching; real false alarms on arbitrary
+  land may differ.
+* The calibration uses the same change thresholds as the detector; it does not
+  cross-validate them.
+
+Code: `changes.calibrate_changes`.
+
+## 2.35 AuditResult Phase 4 additions
+
+Phase 4 adds the following **additive** fields to `audit_result.json`:
+
+* `baseline.class_mix`: descriptive cover-state mix over the baseline seasons
+  (`{states, counts, fractions, n_valid_pixels, n_plot_pixels}`).
+* `encroachment`: the full change-detection result section (see `validate_audit_result`).
+  Required keys: `available, method, classes, summary, calibration, files, config, warnings`.
+* `run.phase_completed = 4`.
+
+The `encroachment.method` is always `"control_adjusted_pixel_change"`.
+
+## 2.36 Changes chart (`charts/changes.png`)
+
+Three panels: cover-state stacked bars by season; per-class change area by
+season; calibration histogram. Same isolated child-process isolation policy as
+the trajectory and inference charts.
+
+Code: `charts.render_changes_chart`, `chart_worker`.
+
+## 2.37 Phase 4 limitations
+
+* **Cropland not separated from forest**: the detector treats all vegetation
+  loss equally. A seasonal crop rotation may produce bare-soil flags every year
+  even when no tree loss has occurred.
+* **Thresholds are uncalibrated starting values**: `change_min_consecutive`,
+  `change_ndvi_drop`, `change_z_min` and all other Phase 4 thresholds were set
+  heuristically and have not been calibrated against labelled examples.
+* **Pseudo-plot rate is an upper bound**: the pseudo-plot false-alarm fraction
+  measures the detector on baseline-matched control land, not on arbitrary
+  land; real false-alarm rates may differ.
+* **Date windows bounded by revisit gaps**: `first_change_date` is the first
+  scene date in the season that qualified the consecutive count, not the actual
+  event date. The true event could have occurred at any point since the previous
+  valid observation.
+* **No legal verdict in Phase 4**: the encroachment section is evidence for
+  field triage. The three-state verdict is produced in Phase 5.
+
+# Phase 5A contracts (additive)
+
+Phase 5A adds the injection validation harness, the three-state verdict engine,
+and the tamper-evident provenance bundle with a hash-chained audit log.
+
+## 2.38 Verdict (`audit_result.json verdict` section), `schema_version` `"1.0"`
+
+The verdict is a decision-support output for field inspection triage. It is
+**not** a legal conclusion and must never be used as a substitute for field
+verification. All confidence scores are uncalibrated evidence-strength
+heuristics, not probabilities.
+
+Three states (from `schemas.VERDICT_STATES`):
+
+| State | Meaning |
+|---|---|
+| `on_track` | Evidence supports greening trajectory or canopy closure; no direct loss evidence |
+| `likely_non_compliant` | Direct evidence of persistent vegetation loss or built-up encroachment |
+| `needs_field_verification` | Insufficient data, conflicting evidence, or missing required checks |
+
+`verdict.json` schema:
+
+```json
+{
+  "schema_version": "1.0",
+  "state": "needs_field_verification",
+  "confidence": 0.45,
+  "confidence_label": "low",
+  "phase_mode": "greening_trajectory",
+  "headline": "Insufficient post-planting seasons for a verdict.",
+  "reasons": ["fewer than 2 complete post-planting seasons"],
+  "evidence": [
+    {
+      "id": "did_latest",
+      "type": "did",
+      "supports": "uncertain",
+      "statement": "latest DiD = +0.03 (CI -0.01..+0.07)",
+      "value": 0.03,
+      "interval": [-0.01, 0.07],
+      "source_file": "series/did_seasons.csv",
+      "source_key": "did"
+    }
+  ],
+  "decision_trace": [
+    {
+      "check": "G1_data_sufficiency",
+      "passed": false,
+      "reason": "fewer than 2 complete post-planting seasons",
+      "value": 1,
+      "source_file": "audit_result.json",
+      "source_key": "inference.seasons"
+    }
+  ],
+  "data_quality": {
+    "control_quality": "acceptable",
+    "baseline_reliability": "ok",
+    "observation_coverage": 0.85,
+    "n_post_seasons": 1
+  },
+  "thresholds_used": {
+    "verdict_min_post_seasons": 2,
+    "verdict_min_effect_ndvi": 0.03
+  },
+  "limitations": [
+    "All verdict thresholds are uncalibrated starting values.",
+    "Confidence score is a heuristic, not a probability."
+  ]
+}
+```
+
+Written under `analysis/<key>/verdict/verdict.json`.
+
+**Headline and statement language rules:**
+
+* No "forest", "saplings", "survival" or legal conclusion claims.
+* The phrase "decision support for field inspection triage" is required in the
+  `limitations`.
+* Confidence label cut points: `low` < 0.40, `medium` < 0.70, `high` >= 0.70
+  (capped at `verdict_conf_cap` = 0.90).
+
+## 2.39 Verdict config fields (analysis-only, uncalibrated starting values)
+
+All verdict fields are outside the acquisition fingerprint and inside
+`analysis_fingerprint`. All are labelled "uncalibrated starting values" in
+docs and in `verdict.json`.
+
+| Key | Default | Purpose |
+|---|---|---|
+| `verdict_min_post_seasons` | `2` | Minimum complete post-planting seasons for G1 gate |
+| `verdict_min_effect_ndvi` | `0.03` | Minimum DiD for P1 on-track |
+| `verdict_encroach_min_ha` | `0.05` | Minimum encroachment area for N1 |
+| `verdict_encroach_min_fraction` | `0.02` | Minimum encroachment fraction of plot for N1 |
+| `verdict_area_discrepancy_field_pct` | `25.0` | Area mismatch threshold for G1 field-verification flag |
+| `verdict_decline_requires_persist` | `true` | Whether N1(b) decline must also persist |
+| `verdict_conf_cap` | `0.90` | Maximum confidence score |
+| `verdict_min_control_quality` | `"acceptable"` | Minimum control quality for G1 |
+
+## 2.40 Provenance bundle
+
+The bundle is a directory `<out-root>/<plot_id>/bundles/<bundle_id>/`
+containing a copy of every key analysis output plus `provenance.json`.
+
+**What the hashes prove:** tamper-evidence of the bundle and log chain
+*relative to a copy of the log someone else holds*. They do **not** prove
+the imagery is authentic, and there is no signing key (signing is future work).
+This is **not** a blockchain.
+
+**Hash chain:** each log entry contains `prev_entry_sha256` (the previous
+entry's `entry_sha256`, or 64 zeros for the first entry). The chain can be
+verified end-to-end by `verify_bundle`. Appending to the log is atomic
+(`write temp, os.replace`). A new append is refused if the existing chain
+fails verification.
+
+`provenance.json` fields:
+
+```
+schema_version, plot_id, run_id, generated_utc, code_commit, code_dirty,
+config_hash, analysis_fingerprint, cache_key, inputs_digest,
+boundary_sha256, scene_ids_sha256, model_version (always null),
+files [{path, sha256, bytes}],
+result_core_sha256, bundle_sha256, prev_entry_sha256, entry_sha256
+```
+
+`result_core_sha256` = SHA-256 of canonical JSON of `audit_result.json` with
+`run_id`, `generated_utc` and any timestamps stripped (so identical inputs and
+code produce the same hash on re-runs). It is computed **before** `provenance.json`
+is written; `provenance.json` holds the hash of the result, not the reverse.
+This avoids circularity.
+
+`bundle_sha256` = SHA-256 of canonical JSON of the sorted (path, sha256)
+list plus `result_core_sha256`.
+
+`entry_sha256` = SHA-256 of canonical JSON of
+`{bundle_sha256, prev_entry_sha256, run_id, generated_utc}`.
+
+**Audit log** (`<out-root>/<plot_id>/audit_log.jsonl`): append-only,
+one JSON entry per bundle, fields:
+`{run_id, generated_utc, bundle_id, bundle_sha256, result_core_sha256,
+prev_entry_sha256, entry_sha256, verdict_state}`.
+
+Code: `provenance.create_bundle`, `provenance.verify_bundle`.
+CLI: `python -m src.audit.run_audit`, `python -m src.audit.verify_bundle`.
+
+## 2.41 `run_audit` CLI
+
+```
+python -m src.audit.run_audit --plot PLOT [--config CFG] [--out-root DIR] [--overwrite]
+```
+
+Runs Phase 2–4 analysis (calling the existing `run_analysis`), then runs the
+verdict engine, then creates the provenance bundle. The bundle is written even
+if the verdict is `needs_field_verification`. Exit codes: `0` success,
+`1` analysis error, `2` schema/config error.
+
+## 2.42 `verify_bundle` CLI
+
+```
+python -m src.audit.verify_bundle <bundle_dir> [--log LOG]
+```
+
+Recomputes every file hash, the core hash, the bundle hash and entry hash.
+Verifies the log chain end-to-end. Recomputes the boundary hash from
+`boundary.geojson` with the Phase 1 `boundary_geometry_sha256` function and
+compares it with `provenance.json` AND `plot.json`'s `boundary.geometry` or
+boundary file. Reports `PASS` or a precise list of failures. Exits nonzero on
+any failure.
+
+## 2.43 Validation harness (`src/audit/validation/`)
+
+Injects known spectral effects into a **copy** of an existing Phase 1 cache.
+The pipeline under test runs unmodified on the copy.
+
+Scenarios: `null` (identity), `greening`, `step_loss`, `encroach_patch`,
+`transient_dip`, `greening_then_loss`.
+
+Spectral rules:
+
+* **NDVI-change with S held constant**: `S = B08 + B04`;
+  `B08' = S * (1 + NDVI') / 2`, `B04' = S * (1 - NDVI') / 2`.
+  Exact target NDVI, preserves brightness.
+* **BSI rise for bare/cleared**: additionally raises B11 by
+  `delta_B11 = 0.5 * |delta_bsi| * (B11 + B03)` and lowers B03 by the same
+  amount; B08 is lowered to track the NDVI change already applied.
+  BSI = (B11 + B04 - B08 - B03) / (B11 + B04 + B08 + B03).
+* **Built-up paste**: assigns real built-up reference spectra (WorldCover
+  class 1 pixels inside the control ring, same scene, valid) to the patch.
+* All modified values are clipped to `[1, 10000]`. Masks and S1/other sources
+  are never touched. Only valid pixels (all six bands > 0) are modified.
+  Nothing is injected before the plantation start date.
+
+CLI: `python -m src.audit.validation.run_suite`.
+
+**Suite outputs:** `scenarios.csv`, `detection_curves.json`,
+`confusion_matrix.json`, `report.md`, `charts/validation.png`.
+
+**Injected-effect limitations** (stated in every `report.md`):
+
+* Injected effects are idealised, spatially uniform or compact; real-world
+  performance will be lower.
+* All runs use one polygon, so reps vary only injection placement, date and
+  noise.
+* Thresholds are uncalibrated starting values.

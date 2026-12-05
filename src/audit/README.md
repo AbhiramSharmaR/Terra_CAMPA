@@ -412,3 +412,170 @@ validated examples in `examples/`:
 * The `chc_tif` method is preserved for completeness but the CHC host
   (`data.chc.ucsb.edu`) has been observed to return HTTP 404 and 403 for
   automated requests. Use `erddap` (default) or `local` instead.
+
+## Phase 4 pixel-level change detection
+
+Phase 4 runs on top of Phase 3 and adds pixel-level change detection, a
+descriptive cover-state mix, an encroachment GeoJSON, a changes chart and a
+pseudo-plot calibration. All outputs are descriptive evidence for field triage.
+Every threshold is an **uncalibrated starting value**.
+
+```powershell
+# Build Phases 2–4 (default)
+& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.build_series `
+    --plot plots/_example/plot.json --out-root data/audit --phase 4
+```
+
+### Phase 4 output layout
+
+```text
+data/audit/<plot_id>/analysis/<analysis_key>/
+  changes/change_class.tif          # uint8: 0 none, 1 built_up_like, 2 bare_or_cleared, 3 vegetation_loss_other, 255 not evaluated
+  changes/change_first_date.tif     # uint32: YYYYMMDD of first qualifying season, 0 = never
+  changes/persists.tif              # uint8: 1 = persists to end, 0 = recovered, 255 = not evaluated
+  changes/changes.geojson           # WGS-84 FeatureCollection with polygon properties
+  changes/changes_summary.json      # full per-season counts, persistence config, calibration, S1, Hansen
+  series/cover_fractions.csv        # per-season cover-state mix (plot and control)
+  charts/changes.png                # cover-state bars, change area by class, calibration histogram
+```
+
+### What Phase 4 does
+
+1. Recomputes a pixel-level baseline (NDVI/BSI/NDBI median) using
+   `change_min_baseline_obs` per-pixel observations from baseline scenes.
+2. For every complete post-planting composite, computes control-adjusted
+   deviations and assigns one of three mutually exclusive change classes
+   (built_up_like, bare_or_cleared, vegetation_loss_other) or none.
+3. Applies consecutive-persistence (`change_min_consecutive` = 3 seasons) and
+   recovery rules (`change_recovery_consecutive` = 3 clear seasons).
+4. Removes small patches below `change_min_patch_px` with 8-connected labelling.
+5. Polygonises the persistent-change map inside the plot mask and annotates
+   each polygon with Hansen and Sentinel-1 support.
+6. Runs a pseudo-plot calibration: translates the real plot footprint over
+   control ring candidates and measures how often the same detector flags
+   unchanged land.
+7. Builds descriptive cover-state fractions from each composite using NDVI
+   and index thresholds.
+8. Renders `charts/changes.png` in the isolated child process.
+9. Updates `audit_result.json` with additive `encroachment` and
+   `baseline.class_mix` sections; sets `run.phase_completed = 4`.
+
+### Phase 4 configuration
+
+All Phase 4 keys are analysis-only (outside acquisition fingerprint):
+
+| Key | Default | Notes |
+|---|---|---|
+| `change_min_consecutive` | `3` | Uncalibrated starting value |
+| `change_recovery_consecutive` | `3` | Uncalibrated starting value |
+| `change_pseudo_n` | `200` | Target pseudo-plots (actual may be lower) |
+| `change_ndvi_drop` | `0.10` | Control-adjusted drop threshold |
+| `change_z_min` | `2.0` | Z-score gate on NDVI deviation |
+| `cover_ndvi_dense` | `0.60` | Dense vegetation NDVI floor |
+
+### Phase 4 limitations
+
+* **Cropland not separated from forest.** Seasonal crop rotations may flag bare
+  soil every year without any tree loss.
+* **Thresholds are uncalibrated starting values.** No calibration against
+  labelled examples has been done.
+* **Pseudo-plot rate is an upper bound on false alarms.** It measures the
+  detector on baseline-matched control land; real false-alarm rates may differ.
+* **Date windows bounded by revisit gaps.** `first_change_date` is the season
+  observation date, not the actual event date.
+* **No legal verdict.** Phase 4 produces descriptive evidence. The three-state
+  verdict is added by Phase 5.
+
+## Phase 5A: verdict engine, injection harness, provenance bundle
+
+Phase 5A adds:
+
+1. **Injection validation harness** (`src/audit/validation/`): injects known
+   spectral effects into copies of real cached imagery and measures detection
+   sensitivity, without touching the original cache.
+2. **Three-state verdict engine** (`src/audit/verdict.py`): pure functions over
+   result dicts, producing `on_track`, `likely_non_compliant` or
+   `needs_field_verification`.
+3. **Tamper-evident provenance bundle** (`src/audit/provenance.py`): a
+   self-contained bundle of every key output file with SHA-256 hashes and a
+   hash-chained append-only audit log.
+
+```powershell
+# Full run (Phases 2-4 + verdict + bundle)
+& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.run_audit `
+    --plot plots/_example/plot.json --out-root data/audit
+
+# Verify a bundle
+& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.verify_bundle `
+    data/audit/example/bundles/<bundle_id>
+
+# Dry-run the validation suite
+& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.validation.run_suite `
+    --source-plot plots/_example/plot.json `
+    --config configs/audit_long.json `
+    --out-root /tmp/suite_out `
+    --dry-run
+
+# Quick suite run
+& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.validation.run_suite `
+    --source-plot plots/_example/plot.json `
+    --config configs/audit_long.json `
+    --out-root /tmp/suite_out `
+    --quick
+```
+
+### Phase 5A output layout
+
+```text
+data/audit/<plot_id>/
+  analysis/<analysis_key>/
+    verdict/verdict.json              # three-state verdict with decision trace
+  bundles/<bundle_id>/
+    audit_result.json                 # copy
+    verdict.json                      # copy
+    boundary.geojson                  # copy
+    changes.geojson                   # encroachment polygons with area and date window
+    encroachment.geojson              # alias: change classes only
+    did_seasons.csv                   # copy
+    placebo_summary.json              # copy
+    persistence.json                  # copy
+    s2_series.csv                     # copy
+    s1_series.csv                     # copy (if present)
+    annual_summary.csv                # copy
+    cover_fractions.csv               # copy
+    control_report.json               # copy
+    acquisition_manifest.json         # copy (with INJECTED warning if applicable)
+    analysis_manifest.json            # copy
+    plot.json                         # copy
+    config.json                       # full config actually used
+    environment.json                  # platform, python, library versions
+    reproduce.md                      # exact commands to reproduce
+    provenance.json                   # hashes, chain link, model_version: null
+    charts/*.png                      # charts that exist
+  audit_log.jsonl                     # append-only hash-chained log
+```
+
+### Verdict decision order
+
+1. **G1 data-sufficiency gates** → `needs_field_verification` with reasons when
+   data is insufficient (small plot, poor control, no post-seasons, etc.)
+2. **N1 likely_non_compliant** → requires direct evidence: persistent change
+   polygons of the right class and area, supported by at least one independent
+   signal (calibration p, S1, Hansen); or a persistent flagged decline.
+3. **P1 on_track** → requires all: minimum post-seasons, latest DiD >=
+   `verdict_min_effect_ndvi`, CI lower bound > 0, DiD above placebo q95,
+   positive_share >= 0.66, no confounding rain, no loss polygons above threshold.
+4. **D1** → otherwise `needs_field_verification` with a reason.
+
+**Confidence** is a heuristic score in `[0, verdict_conf_cap]`. It is an
+evidence-strength score, **not a probability**. Cut points: `low` < 0.40,
+`medium` < 0.70, `high` >= 0.70.
+
+### Phase 5A limitations
+
+* No PDF/QR reports, batch/portfolio runner, UI or deep-learning component.
+* Verdict thresholds are uncalibrated starting values.
+* Hard-link support depends on the target filesystem.
+* Suite runtime on a real cache is not bounded offline.
+* There is no signing key; `verify_bundle` proves tamper-evidence of the bundle
+  relative to a copy of the log, not imagery authenticity.

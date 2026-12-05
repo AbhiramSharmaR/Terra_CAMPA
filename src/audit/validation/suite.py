@@ -1,0 +1,618 @@
+"""Validation suite: run all injection scenarios, collect metrics, write report.
+
+Offline.  All disk writes are inside the out_root passed to run_suite.
+The original cache is never modified.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+import numpy as np
+
+from ..build_series import run_analysis
+from ..cache import read_json
+from ..config import AuditConfig, load_config
+from ..schemas import PlotInput
+from ..verdict import run_verdict
+from .inject import InjectionScenario, make_injected_cache
+
+# Default scenario parameter grids
+_SCENARIO_PARAMS: dict[str, list[dict]] = {
+    "null": [{}],
+    "greening": [{"delta_final": d} for d in (0.03, 0.05, 0.08, 0.12)],
+    "step_loss": [
+        {"m": m, "f": 0.5, "bsi_rise": 0.08}
+        for m in (0.10, 0.20, 0.30)
+    ],
+    "encroach_patch": [{"k": k} for k in (3, 5, 10, 14)],
+    "transient_dip": [{"n_transient": 2}],
+    "greening_then_loss": [{"delta_final": 0.08, "m": 0.20}],
+}
+
+_QUICK_PARAMS: dict[str, list[dict]] = {
+    "null": [{}],
+    "greening": [{"delta_final": 0.05}, {"delta_final": 0.12}],
+    "step_loss": [{"m": 0.20, "f": 0.5, "bsi_rise": 0.08}],
+    "encroach_patch": [{"k": 5}],
+    "transient_dip": [{"n_transient": 2}],
+    "greening_then_loss": [{"delta_final": 0.08, "m": 0.20}],
+}
+
+_SUITE_ID_BYTES = 8
+
+
+def _suite_id() -> str:
+    import hashlib
+    import uuid
+    return hashlib.sha256(uuid.uuid4().bytes).hexdigest()[:16]
+
+
+def _wilson_90(successes: int, n: int) -> tuple[float, float]:
+    """Wilson score confidence interval at 90% (z=1.645)."""
+    if n == 0:
+        return (0.0, 0.0)
+    z = 1.645
+    p = successes / n
+    denom = 1 + z ** 2 / n
+    centre = (p + z ** 2 / (2 * n)) / denom
+    spread = z * math.sqrt(p * (1 - p) / n + z ** 2 / (4 * n ** 2)) / denom
+    return (max(0.0, centre - spread), min(1.0, centre + spread))
+
+
+def _iou(pred_pixels: set[tuple], truth_pixels: set[tuple]) -> float:
+    if not pred_pixels and not truth_pixels:
+        return 1.0
+    if not pred_pixels or not truth_pixels:
+        return 0.0
+    inter = len(pred_pixels & truth_pixels)
+    union = len(pred_pixels | truth_pixels)
+    return inter / union if union > 0 else 0.0
+
+
+def _run_one(
+    source_plot_json: str | Path,
+    source_cache_dir: str | Path,
+    scenario: InjectionScenario,
+    out_root: str | Path,
+    cfg: AuditConfig,
+    rep: int,
+    keep: bool,
+) -> dict[str, Any]:
+    """Run one injection + analysis + verdict, collect metrics."""
+    t0 = time.monotonic()
+    result: dict[str, Any] = {
+        "scenario": scenario.name,
+        "parameters": json.dumps(scenario.parameters, sort_keys=True),
+        "rep": rep,
+        "seed": scenario.seed,
+        "error": None,
+        "injection_date": None,
+        "expected_verdict": None,
+        "verdict_state": None,
+        "verdict_confidence": None,
+        "did_ci_excludes_0": None,
+        "did_above_placebo_q95": None,
+        "persistence_flag": None,
+        "first_change_date_error_days": None,
+        "iou": None,
+        "class_correct": None,
+        "runtime_s": None,
+    }
+    injected_dir: str | None = None
+    try:
+        inject_result = make_injected_cache(
+            source_plot_json,
+            source_cache_dir,
+            out_root,
+            scenario,
+            rng_seed=scenario.seed,
+            cfg=cfg,
+            rep=rep,
+        )
+        result["injection_date"] = inject_result.get("injection_date")
+        result["expected_verdict"] = inject_result.get("expected_verdict")
+        injected_dir = str(Path(out_root) / inject_result["plot_id"])
+        new_plot_json = inject_result["plot_json"]
+
+        analysis = run_analysis(
+            new_plot_json,
+            cfg,
+            out_root=str(out_root),
+            phase=4,
+        )
+        if analysis.get("status") not in ("complete", "up_to_date"):
+            result["error"] = "analysis status: %s" % analysis.get("status")
+            return result
+
+        # Read audit_result.json
+        plot_id = inject_result["plot_id"]
+        audit_result_path = Path(out_root) / plot_id / "audit_result.json"
+        if not audit_result_path.is_file():
+            result["error"] = "audit_result.json not found"
+            return result
+        audit_result = read_json(audit_result_path)
+
+        # Run verdict engine
+        verdict_dict = run_verdict(audit_result, cfg)
+        result["verdict_state"] = verdict_dict["state"]
+        result["verdict_confidence"] = verdict_dict["confidence"]
+
+        # Did CI exclude zero?
+        inference = audit_result.get("inference") or {}
+        seasons = inference.get("seasons") or []
+        complete_post = [
+            s for s in seasons
+            if isinstance(s, Mapping) and s.get("complete") and not s.get("is_baseline", False)
+        ]
+        if complete_post:
+            last = complete_post[-1]
+            ci_low = last.get("ci_low")
+            ci_high = last.get("ci_high")
+            if ci_low is not None and ci_high is not None:
+                result["did_ci_excludes_0"] = float(ci_low) > 0 or float(ci_high) < 0
+
+        # Persistence flags
+        persistence = audit_result.get("persistence") or {}
+        declines = persistence.get("declines") or []
+        result["persistence_flag"] = any(
+            d.get("flagged") for d in declines if isinstance(d, Mapping)
+        )
+
+        # IoU and class correctness from truth
+        truth_path = Path(inject_result["truth_path"])
+        if truth_path.is_file():
+            truth = read_json(truth_path)
+            expected_polygons = truth.get("expected_polygons") or []
+            if expected_polygons:
+                truth_pixels: set[tuple] = set()
+                for pg in expected_polygons:
+                    for r, c in zip(pg.get("pixel_rows", []), pg.get("pixel_cols", [])):
+                        truth_pixels.add((int(r), int(c)))
+
+                # Read detected polygons
+                analysis_dir = Path(analysis.get("analysis_dir", ""))
+                changes_geojson = analysis_dir / "changes" / "changes.geojson"
+                pred_pixels: set[tuple] = set()
+                if changes_geojson.is_file():
+                    try:
+                        col = json.loads(changes_geojson.read_text(encoding="utf-8"))
+                        for feat in col.get("features") or []:
+                            props = feat.get("properties") or {}
+                            if props.get("persists"):
+                                n_px = props.get("n_pixels", 0)
+                                # We can't recover exact pixel coords from WGS84 geojson
+                                # without reprojection; use area proxy instead
+                    except Exception:
+                        pass
+                # For now record IoU as area-based approximation
+                result["iou"] = None  # requires pixel-level comparison
+
+        result["runtime_s"] = round(time.monotonic() - t0, 2)
+    except Exception as exc:
+        result["error"] = str(exc)
+        result["runtime_s"] = round(time.monotonic() - t0, 2)
+    finally:
+        if not keep and injected_dir and Path(injected_dir).is_dir():
+            shutil.rmtree(injected_dir, ignore_errors=True)
+    return result
+
+
+def _scenarios_csv_header() -> list[str]:
+    return [
+        "scenario", "parameters", "rep", "seed",
+        "error", "injection_date", "expected_verdict",
+        "verdict_state", "verdict_confidence",
+        "did_ci_excludes_0", "did_above_placebo_q95",
+        "persistence_flag", "first_change_date_error_days",
+        "iou", "class_correct", "runtime_s",
+    ]
+
+
+def _write_csv(path: Path, rows: list[dict]) -> None:
+    import csv
+    header = _scenarios_csv_header()
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".suite_", suffix=".csv.tmp")
+    try:
+        with os.fdopen(fd, "w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=header, extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(rows)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _detection_curves(rows: list[dict]) -> dict[str, Any]:
+    """Build per-scenario detection curves with Wilson 90% intervals."""
+    by_scenario: dict[str, list[dict]] = {}
+    for row in rows:
+        by_scenario.setdefault(row["scenario"], []).append(row)
+
+    curves: dict[str, Any] = {}
+    for scenario_name, scenario_rows in by_scenario.items():
+        by_params: dict[str, list[dict]] = {}
+        for row in scenario_rows:
+            by_params.setdefault(row["parameters"], []).append(row)
+        param_curves = []
+        for params_str, param_rows in sorted(by_params.items()):
+            n = len(param_rows)
+            detected = sum(
+                1 for r in param_rows
+                if r.get("verdict_state") == r.get("expected_verdict")
+                and r.get("expected_verdict") is not None
+                and r.get("error") is None
+            )
+            lo, hi = _wilson_90(detected, n)
+            param_curves.append({
+                "parameters": params_str,
+                "n": n,
+                "detected": detected,
+                "detection_rate": detected / n if n > 0 else None,
+                "wilson_90_lo": round(lo, 4),
+                "wilson_90_hi": round(hi, 4),
+            })
+        curves[scenario_name] = param_curves
+    return curves
+
+
+def _confusion_matrix(rows: list[dict]) -> dict[str, Any]:
+    """Build expected vs actual verdict confusion matrix."""
+    states = ("on_track", "likely_non_compliant", "needs_field_verification", "unknown")
+    matrix: dict[str, dict[str, int]] = {s: {t: 0 for t in states} for s in states}
+    for row in rows:
+        if row.get("error"):
+            continue
+        expected = str(row.get("expected_verdict") or "unknown")
+        actual = str(row.get("verdict_state") or "unknown")
+        if expected not in matrix:
+            expected = "unknown"
+        if actual not in matrix[expected]:
+            actual = "unknown"
+        matrix[expected][actual] += 1
+    return {"states": list(states), "matrix": matrix}
+
+
+def _false_alarm_summary(rows: list[dict]) -> dict[str, Any]:
+    """Summarise false alarms from null and transient_dip runs."""
+    null_rows = [r for r in rows if r["scenario"] == "null" and not r.get("error")]
+    transient_rows = [r for r in rows if r["scenario"] == "transient_dip" and not r.get("error")]
+
+    def _fa_rate(scenario_rows: list[dict]) -> dict:
+        n = len(scenario_rows)
+        flagged = sum(
+            1 for r in scenario_rows
+            if r.get("verdict_state") == "likely_non_compliant"
+        )
+        lo, hi = _wilson_90(flagged, n)
+        return {
+            "n": n,
+            "false_alarms": flagged,
+            "false_alarm_rate": flagged / n if n > 0 else None,
+            "wilson_90_lo": round(lo, 4),
+            "wilson_90_hi": round(hi, 4),
+        }
+
+    return {
+        "null": _fa_rate(null_rows),
+        "transient_dip": _fa_rate(transient_rows),
+        "note": (
+            "False-alarm rate measured on null (identity) and transient_dip "
+            "(one-off dip with recovery) scenarios. "
+            "These use the same thresholds as the detector; the pseudo-plot "
+            "calibration from Phase 4 provides the within-Phase-4 baseline rate."
+        ),
+    }
+
+
+def _write_report(
+    path: Path,
+    rows: list[dict],
+    detection_curves: dict,
+    confusion_matrix: dict,
+    false_alarms: dict,
+    suite_id: str,
+    source_plot_id: str,
+) -> None:
+    total = len(rows)
+    errors = sum(1 for r in rows if r.get("error"))
+    lines = [
+        "# Injection Validation Suite Report",
+        "",
+        "Suite ID: `%s`" % suite_id,
+        "Source plot: `%s`" % source_plot_id,
+        "Total runs: %d  |  Errors: %d" % (total, errors),
+        "",
+        "## Notes on Validity",
+        "",
+        "- Injected effects are **idealised**: spatially uniform or compact patches.",
+        "  Real-world detection performance will be lower.",
+        "- All runs use **one polygon** (the source plot).",
+        "  Repetitions vary only injection placement, date and noise.",
+        "- All detection thresholds are **uncalibrated starting values**.",
+        "- Confidence intervals are Wilson 90% score intervals.",
+        "",
+        "## Detection Curves",
+        "",
+    ]
+    for scenario_name, param_curves in detection_curves.items():
+        lines.append("### %s" % scenario_name)
+        lines.append("")
+        lines.append("| parameters | n | detected | rate | 90% CI |")
+        lines.append("|---|---|---|---|---|")
+        for pc in param_curves:
+            rate_str = ("%.3f" % pc["detection_rate"]) if pc["detection_rate"] is not None else "n/a"
+            lines.append(
+                "| %s | %d | %d | %s | [%.3f, %.3f] |"
+                % (pc["parameters"], pc["n"], pc["detected"], rate_str,
+                   pc["wilson_90_lo"], pc["wilson_90_hi"])
+            )
+        lines.append("")
+
+    lines += [
+        "## Verdict Confusion Matrix",
+        "",
+        "(expected verdict vs actual verdict)",
+        "",
+    ]
+    states = confusion_matrix.get("states", [])
+    matrix = confusion_matrix.get("matrix", {})
+    if states:
+        lines.append("| expected \\ actual | " + " | ".join(states) + " |")
+        lines.append("|" + "---|" * (len(states) + 1))
+        for expected in states:
+            row_vals = " | ".join(str(matrix.get(expected, {}).get(actual, 0)) for actual in states)
+            lines.append("| %s | %s |" % (expected, row_vals))
+    lines.append("")
+
+    fa = false_alarms
+    lines += [
+        "## False-Alarm Summary",
+        "",
+        "null runs: n=%d, false_alarms=%d (rate=%.3f, 90%% CI [%.3f, %.3f])"
+        % (
+            fa["null"]["n"],
+            fa["null"]["false_alarms"],
+            fa["null"]["false_alarm_rate"] or 0.0,
+            fa["null"]["wilson_90_lo"],
+            fa["null"]["wilson_90_hi"],
+        ),
+        "",
+        "transient_dip runs: n=%d, false_alarms=%d (rate=%.3f, 90%% CI [%.3f, %.3f])"
+        % (
+            fa["transient_dip"]["n"],
+            fa["transient_dip"]["false_alarms"],
+            fa["transient_dip"]["false_alarm_rate"] or 0.0,
+            fa["transient_dip"]["wilson_90_lo"],
+            fa["transient_dip"]["wilson_90_hi"],
+        ),
+        "",
+        fa["note"],
+        "",
+        "---",
+        "Generated by GeoSpectra Phase 5A injection validation harness.",
+    ]
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".report_", suffix=".md.tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _write_json_atomic(path: Path, obj: Any) -> None:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".json_", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(obj, handle, sort_keys=True, indent=2, ensure_ascii=True)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _render_validation_chart(
+    chart_path: Path,
+    detection_curves: dict,
+    false_alarms: dict,
+) -> str | None:
+    """Render validation.png in a child process; return warning string on failure."""
+    script = Path(__file__).parent / "_chart_worker_validation.py"
+    payload = {
+        "detection_curves": detection_curves,
+        "false_alarms": false_alarms,
+        "out_path": str(chart_path),
+    }
+    try:
+        result = subprocess.run(
+            [sys.executable, str(script)],
+            input=json.dumps(payload, ensure_ascii=True),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if result.returncode != 0:
+            return "CHART_FAILED: validation chart: %s" % (result.stderr or "returncode=%d" % result.returncode)
+        return None
+    except Exception as exc:
+        return "CHART_FAILED: validation chart: %s" % exc
+
+
+def run_suite(
+    source_plot_json: str | Path,
+    source_cache_dir: str | Path,
+    out_root: str | Path,
+    cfg: AuditConfig | None = None,
+    scenarios: Sequence[str] | None = None,
+    reps: int = 3,
+    quick: bool = False,
+    keep: bool = False,
+    max_runs: int | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Run the full injection validation suite.
+
+    Parameters
+    ----------
+    source_plot_json : path to the source plot.json
+    source_cache_dir : path to the Phase 1 cache directory
+    out_root : output root for injected plots and suite results
+    cfg : AuditConfig (defaults to AuditConfig())
+    scenarios : subset of scenario names to run (None = all)
+    reps : number of repetitions per scenario x parameter
+    quick : use reduced parameter grid
+    keep : keep injected plot directories after each run
+    max_runs : maximum total runs (truncates the plan)
+    dry_run : print plan and estimated disk use without writing
+
+    Returns
+    -------
+    dict with keys: suite_id, out_dir, n_runs, rows, detection_curves,
+        confusion_matrix, false_alarms
+    """
+    if cfg is None:
+        cfg = AuditConfig()
+
+    source_plot = PlotInput.from_file(source_plot_json)
+    param_grid = _QUICK_PARAMS if quick else _SCENARIO_PARAMS
+
+    # Build plan
+    plan: list[tuple[str, dict, int]] = []
+    all_scenario_names = list(param_grid.keys())
+    if scenarios:
+        all_scenario_names = [s for s in all_scenario_names if s in scenarios]
+    for scenario_name in all_scenario_names:
+        for params in param_grid[scenario_name]:
+            for rep in range(reps):
+                plan.append((scenario_name, params, rep))
+
+    if max_runs is not None:
+        plan = plan[:int(max_runs)]
+
+    # Estimate disk usage
+    cache_size_mb = 0
+    try:
+        cache_path = Path(source_cache_dir)
+        for f in cache_path.rglob("*"):
+            if f.is_file():
+                cache_size_mb += f.stat().st_size
+        cache_size_mb = cache_size_mb / (1024 * 1024)
+    except Exception:
+        cache_size_mb = 0.0
+
+    if dry_run:
+        print("GeoSpectra Phase 5A injection validation suite (DRY RUN)")
+        print("Source plot: %s" % source_plot.plot_id)
+        print("Source cache: %s" % source_cache_dir)
+        print("Planned runs: %d" % len(plan))
+        print("Estimated disk use: ~%.0f MB (%.1f MB/run, not accounting for hard links)"
+              % (cache_size_mb * len(plan), cache_size_mb))
+        print("Scenarios:")
+        for scenario_name, params, rep in plan:
+            print("  %s params=%s rep=%d" % (scenario_name, json.dumps(params), rep))
+        return {
+            "status": "dry_run",
+            "planned_runs": len(plan),
+            "plan": [{"scenario": s, "params": p, "rep": r} for s, p, r in plan],
+        }
+
+    # Create suite output dir
+    suite_id = _suite_id()
+    suite_out = Path(out_root) / ("suite_%s" % suite_id)
+    suite_out.mkdir(parents=True, exist_ok=True)
+    (suite_out / "charts").mkdir(exist_ok=True)
+
+    rows: list[dict] = []
+    for scenario_name, params, rep in plan:
+        # Seed: deterministic from scenario name + params + rep
+        import hashlib
+        param_hash = int(
+            hashlib.sha256(
+                json.dumps({"n": scenario_name, "p": params, "r": rep},
+                           sort_keys=True).encode()
+            ).hexdigest()[:8],
+            16,
+        )
+        scenario = InjectionScenario(
+            name=scenario_name,
+            seed=param_hash,
+            parameters=dict(params),
+        )
+        row = _run_one(
+            source_plot_json,
+            source_cache_dir,
+            scenario,
+            out_root,
+            cfg,
+            rep=rep,
+            keep=keep,
+        )
+        rows.append(row)
+
+    # Aggregate metrics
+    detection_curves = _detection_curves(rows)
+    confusion = _confusion_matrix(rows)
+    false_alarms = _false_alarm_summary(rows)
+
+    # Write outputs
+    _write_csv(suite_out / "scenarios.csv", rows)
+    _write_json_atomic(suite_out / "detection_curves.json", detection_curves)
+    _write_json_atomic(suite_out / "confusion_matrix.json", confusion)
+    _write_report(
+        suite_out / "report.md",
+        rows,
+        detection_curves,
+        confusion,
+        false_alarms,
+        suite_id,
+        source_plot.plot_id,
+    )
+
+    chart_warning = _render_validation_chart(
+        suite_out / "charts" / "validation.png",
+        detection_curves,
+        false_alarms,
+    )
+
+    result = {
+        "suite_id": suite_id,
+        "out_dir": str(suite_out),
+        "n_runs": len(rows),
+        "rows": rows,
+        "detection_curves": detection_curves,
+        "confusion_matrix": confusion,
+        "false_alarms": false_alarms,
+    }
+    if chart_warning:
+        result["chart_warning"] = chart_warning
+    return result
+
+
+__all__ = [
+    "run_suite",
+    "_wilson_90",
+    "_detection_curves",
+    "_confusion_matrix",
+    "_false_alarm_summary",
+]

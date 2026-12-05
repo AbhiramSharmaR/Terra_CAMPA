@@ -850,6 +850,16 @@ def validate_audit_result(payload: Mapping[str, Any]) -> list[str]:
                             problems.append(
                                 "AuditResult.verdict.evidence item is missing key: %s" % key
                             )
+            # Phase 5A additive verdict keys
+            if "confidence_label" in verdict:
+                if verdict["confidence_label"] not in ("low", "medium", "high"):
+                    problems.append(
+                        "AuditResult.verdict.confidence_label must be 'low', 'medium' or 'high'."
+                    )
+            if "reasons" in verdict and not isinstance(verdict["reasons"], list):
+                problems.append("AuditResult.verdict.reasons must be a list.")
+            if "decision_trace" in verdict and not isinstance(verdict["decision_trace"], list):
+                problems.append("AuditResult.verdict.decision_trace must be a list.")
     limitations = payload.get("limitations")
     if not isinstance(limitations, list) or not all(
         isinstance(item, str) for item in limitations

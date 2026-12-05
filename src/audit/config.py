@@ -120,6 +120,15 @@ _ANALYSIS_FIELDS = (
     "cover_bare_bsi_min",
     "cover_builtup_ndbi_min",
     "change_pseudo_n",
+    # Phase 5A: verdict engine fields (analysis-only, uncalibrated starting values).
+    "verdict_min_post_seasons",
+    "verdict_min_effect_ndvi",
+    "verdict_encroach_min_ha",
+    "verdict_encroach_min_fraction",
+    "verdict_area_discrepancy_field_pct",
+    "verdict_decline_requires_persist",
+    "verdict_conf_cap",
+    "verdict_min_control_quality",
 )
 
 
@@ -265,7 +274,7 @@ class AuditConfig:
     # --- Phase 4: pixel-level change detection (analysis-only) ---
     # All values are deliberately labelled uncalibrated starting points.  The
     # detector is descriptive evidence, not a legal or compliance verdict.
-    change_min_consecutive: int = 2
+    change_min_consecutive: int = 3
     change_ndvi_drop: float = 0.10
     change_builtup_ndvi_drop: float = 0.08
     change_ndbi_rise: float = 0.05
@@ -275,8 +284,8 @@ class AuditConfig:
     change_min_patch_px: int = 4
     change_min_baseline_obs: int = 2
     s1_support_vv_db: float = 1.0
-    change_recovery_consecutive: int = 2
-    change_pseudo_n: int = 100
+    change_recovery_consecutive: int = 3
+    change_pseudo_n: int = 200
 
     # --- Phase 4: descriptive cover-state mix (analysis-only) ---
     # Ordered NDVI thresholds: dense > moderate > sparse.  Bare soil and
@@ -286,6 +295,18 @@ class AuditConfig:
     cover_ndvi_sparse: float = 0.20
     cover_bare_bsi_min: float = 0.15
     cover_builtup_ndbi_min: float = 0.05
+
+    # --- Phase 5A: verdict engine (analysis-only) ---
+    # ALL verdict thresholds are uncalibrated starting values and are labelled
+    # as such in every output that uses them.
+    verdict_min_post_seasons: int = 2
+    verdict_min_effect_ndvi: float = 0.03
+    verdict_encroach_min_ha: float = 0.05
+    verdict_encroach_min_fraction: float = 0.02
+    verdict_area_discrepancy_field_pct: float = 25.0
+    verdict_decline_requires_persist: bool = True
+    verdict_conf_cap: float = 0.90
+    verdict_min_control_quality: str = "acceptable"
 
     def __post_init__(self) -> None:
         if self.seasonal_window is None:
@@ -627,6 +648,53 @@ class AuditConfig:
                 "cover_ndvi_dense must be > cover_ndvi_moderate > "
                 "cover_ndvi_sparse."
             )
+
+        # --- Phase 5A: verdict engine validation ---
+        object.__setattr__(
+            self,
+            "verdict_min_post_seasons",
+            _as_positive_int(self.verdict_min_post_seasons, "verdict_min_post_seasons"),
+        )
+        if self.verdict_min_post_seasons < 1:
+            raise ConfigError("verdict_min_post_seasons must be at least 1.")
+        object.__setattr__(
+            self,
+            "verdict_min_effect_ndvi",
+            _as_positive_float(self.verdict_min_effect_ndvi, "verdict_min_effect_ndvi", allow_zero=True),
+        )
+        object.__setattr__(
+            self,
+            "verdict_encroach_min_ha",
+            _as_positive_float(self.verdict_encroach_min_ha, "verdict_encroach_min_ha", allow_zero=True),
+        )
+        f = _as_positive_float(
+            self.verdict_encroach_min_fraction, "verdict_encroach_min_fraction", allow_zero=True
+        )
+        if f > 1.0:
+            raise ConfigError("verdict_encroach_min_fraction must be in [0, 1].")
+        object.__setattr__(self, "verdict_encroach_min_fraction", f)
+        object.__setattr__(
+            self,
+            "verdict_area_discrepancy_field_pct",
+            _as_positive_float(
+                self.verdict_area_discrepancy_field_pct,
+                "verdict_area_discrepancy_field_pct",
+                allow_zero=True,
+            ),
+        )
+        if not isinstance(self.verdict_decline_requires_persist, bool):
+            raise ConfigError("verdict_decline_requires_persist must be a boolean.")
+        cap = _as_positive_float(self.verdict_conf_cap, "verdict_conf_cap")
+        if not 0.0 < cap <= 1.0:
+            raise ConfigError("verdict_conf_cap must be in (0, 1].")
+        object.__setattr__(self, "verdict_conf_cap", cap)
+        _CONTROL_QUALITY_LEVELS = ("good", "acceptable", "poor", "insufficient")
+        if self.verdict_min_control_quality not in _CONTROL_QUALITY_LEVELS:
+            raise ConfigError(
+                "verdict_min_control_quality must be one of: %s."
+                % ", ".join(_CONTROL_QUALITY_LEVELS)
+            )
+
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-ready deep copy of the configuration."""
