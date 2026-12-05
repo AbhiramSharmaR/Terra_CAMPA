@@ -223,6 +223,98 @@ def render_inference_chart(
     return warnings
 
 
+def render_changes_chart(
+    path: str | Path,
+    *,
+    summary: Mapping[str, Any],
+    cover_rows: Sequence[Mapping[str, Any]],
+    cfg: Any,
+) -> list[str]:
+    """Render the Phase 4 changes chart in an isolated child process."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload_path = target.with_name(target.name + ".payload.json")
+    result_path = target.with_name(target.name + ".result.json")
+    temporary = target.with_name(target.name + ".tmp.png")
+    payload = {
+        "kind": "changes",
+        "summary": dict(summary),
+        "cover_rows": list(cover_rows),
+        "config": {
+            "change_min_patch_px": int(getattr(cfg, "change_min_patch_px", 4)),
+            "change_min_consecutive": int(
+                getattr(cfg, "change_min_consecutive", 2)
+            ),
+            "change_pseudo_n": int(getattr(cfg, "change_pseudo_n", 100)),
+        },
+    }
+    try:
+        payload_path.write_text(
+            json.dumps(payload, default=_json_default, allow_nan=True),
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        return ["CHART_FAILED: could not serialise changes chart payload (%s)" % exc]
+
+    worker = Path(__file__).with_name("chart_worker.py")
+    environment = dict(os.environ)
+    project_root = str(Path(__file__).resolve().parent.parent.parent)
+    environment["PYTHONPATH"] = os.pathsep.join(
+        [project_root, environment.get("PYTHONPATH", "")]
+    ).strip(os.pathsep)
+    warnings: list[str] = []
+    completed = None
+    try:
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(worker),
+                str(payload_path),
+                str(target),
+                str(result_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=CHART_TIMEOUT_S,
+            env=environment,
+        )
+    except subprocess.TimeoutExpired:
+        warnings.append(
+            "CHART_FAILED: changes chart subprocess timed out after %d s"
+            % CHART_TIMEOUT_S
+        )
+    except Exception as exc:
+        warnings.append(
+            "CHART_FAILED: changes chart subprocess could not start (%s)" % exc
+        )
+    finally:
+        if result_path.is_file():
+            try:
+                result = json.loads(result_path.read_text(encoding="utf-8"))
+                for warning in result.get("warnings") or []:
+                    warnings.append(str(warning))
+            except Exception:
+                pass
+        for leftover in (payload_path, result_path, temporary):
+            if leftover.exists():
+                try:
+                    leftover.unlink()
+                except OSError:
+                    pass
+    if completed is not None and completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip().splitlines()
+        suffix = (": " + detail[-1][:200]) if detail else ""
+        warnings.append(
+            "CHART_FAILED: changes chart subprocess exited with code %d%s"
+            % (completed.returncode, suffix)
+        )
+    if not target.is_file() and not any(
+        warning.startswith("CHART_FAILED") for warning in warnings
+    ):
+        warnings.append("CHART_FAILED: changes chart subprocess produced no PNG")
+    return warnings
+
+
 def _as_date(value: Any) -> date | None:
     text = str(value or "")[:10]
     try:
@@ -633,6 +725,215 @@ def make_inference_chart(
             )
         )
         figure.suptitle("GeoSpectra audit inference - Phase 3", fontsize=13)
+        figure.text(0.5, 0.01, footer, ha="center", fontsize=8)
+        figure.tight_layout(rect=(0, 0.03, 1, 0.97))
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(target.name + ".tmp.png")
+        try:
+            figure.savefig(temporary, dpi=110)
+            os.replace(temporary, target)
+        finally:
+            if temporary.exists():
+                try:
+                    temporary.unlink()
+                except OSError:
+                    pass
+        plt.close(figure)
+    except Exception as exc:  # pragma: no cover - chart must never fail the run
+        warnings.append("CHART_FAILED: %s: %s" % (type(exc).__name__, exc))
+        try:
+            plt.close("all")
+        except Exception:
+            pass
+    return warnings
+
+
+def _single_year_margin(axis: Any, values: Sequence[Any], pad: float = 0.5) -> None:
+    """Give a one-point x-axis a readable span.
+
+    Matplotlib autoscaling leaves a single year at the plot edge, which makes
+    the marker hard to see.  When at least one finite value exists, widen the
+    axis to a symmetric pad around the observed range.
+    """
+    finite = []
+    for value in values:
+        number = _number(value)
+        if number is not None:
+            finite.append(number)
+    if not finite:
+        return
+    low = min(finite)
+    high = max(finite)
+    if high - low < 1e-12:
+        low -= float(pad)
+        high += float(pad)
+    else:
+        span = (high - low) * 0.1
+        low -= span
+        high += span
+    try:
+        axis.set_xlim(low, high)
+    except Exception:
+        pass
+
+
+def make_changes_chart(
+    path: str | Path,
+    *,
+    summary: Mapping[str, Any],
+    cover_rows: Sequence[Mapping[str, Any]],
+    config: Mapping[str, Any],
+) -> list[str]:
+    """Render the four-panel Phase 4 changes chart. Returns warnings."""
+    warnings: list[str] = []
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except Exception as exc:  # pragma: no cover - environment dependent
+        return ["CHART_FAILED: matplotlib unavailable (%s)" % exc]
+
+    try:
+        from .schemas import COVER_STATES
+
+        summary = summary or {}
+        figure, axes = plt.subplots(2, 2, figsize=(14, 10))
+        ax_area, ax_season, ax_cal, ax_cover = axes.ravel()
+
+        # (1) Persistent change area by mutually exclusive class.
+        totals = summary.get("totals") or {}
+        class_area = totals.get("class_area_ha") or {}
+        class_names = [
+            name
+            for name in (
+                "built_up_like",
+                "bare_or_cleared",
+                "vegetation_loss_other",
+            )
+            if name in class_area
+        ]
+        areas = [_number(class_area.get(name)) or 0.0 for name in class_names]
+        if class_names and any(value > 0.0 for value in areas):
+            positions = list(range(len(class_names)))
+            ax_area.bar(positions, areas, color=("tab:red", "tab:orange", "tab:olive"))
+            ax_area.set_xticks(positions)
+            ax_area.set_xticklabels(
+                [name.replace("_", "\n") for name in class_names], fontsize=8
+            )
+            ax_area.set_title("Persistent change by class")
+            ax_area.set_ylabel("area (ha)")
+            for position, value in zip(positions, areas):
+                ax_area.text(
+                    position,
+                    value,
+                    "%.3f" % value,
+                    ha="center",
+                    va="bottom",
+                    fontsize=7,
+                )
+        else:
+            _skip(ax_area, "no persistent change pixels")
+
+        # (2) Changed fraction by season.
+        season_rows = [
+            row
+            for row in (summary.get("seasons") or [])
+            if isinstance(row, Mapping)
+        ]
+        years = []
+        fractions = []
+        for row in season_rows:
+            value = _number(row.get("changed_fraction"))
+            year = _number(row.get("year"))
+            if value is None or year is None:
+                continue
+            years.append(int(year))
+            fractions.append(value)
+        if fractions:
+            ax_season.bar(years, fractions, color="tab:blue", width=0.6)
+            ax_season.set_title("Pixel change fraction by season")
+            ax_season.set_xlabel("season year")
+            ax_season.set_ylabel("share of evaluated pixels")
+            _single_year_margin(ax_season, years)
+        else:
+            _skip(ax_season, "no evaluated change seasons")
+
+        # (3) Placebo calibration distribution.
+        calibration = summary.get("calibration") or {}
+        placebo_fractions = [
+            value
+            for value in (
+                _number(item) for item in (calibration.get("placebo_fractions") or [])
+            )
+            if value is not None
+        ]
+        observed = _number(calibration.get("observed_fraction"))
+        if placebo_fractions:
+            ax_cal.hist(
+                placebo_fractions, bins=20, color="tab:purple", alpha=0.65
+            )
+            if observed is not None:
+                ax_cal.axvline(
+                    observed,
+                    color="tab:red",
+                    linewidth=1.4,
+                    label="observed fraction",
+                )
+                ax_cal.legend(fontsize=7, loc="best")
+            ax_cal.set_title(
+                "Pseudo-plot calibration (n=%d)" % len(placebo_fractions)
+            )
+            ax_cal.set_xlabel("persistent-change fraction")
+            ax_cal.set_ylabel("count")
+        else:
+            _skip(ax_cal, "no accepted pseudo-plots")
+
+        # (4) Descriptive cover-state mix for the plot.
+        plot_rows = [
+            row
+            for row in cover_rows
+            if isinstance(row, Mapping) and str(row.get("region")) == "plot"
+        ]
+        plot_rows.sort(key=lambda row: int(row.get("season_year", 0)))
+        cover_years = [int(row.get("season_year", 0)) for row in plot_rows]
+        plotted = False
+        for state in COVER_STATES:
+            values = []
+            for row in plot_rows:
+                values.append(_number(row.get("%s_fraction" % state)))
+            if all(value is None for value in values):
+                continue
+            plotted = True
+            ax_cover.plot(
+                cover_years,
+                [value if value is not None else float("nan") for value in values],
+                marker="o",
+                markersize=3,
+                linewidth=1.0,
+                label=state.replace("_", " "),
+            )
+        if plotted:
+            ax_cover.set_title("Plot cover-state mix (descriptive)")
+            ax_cover.set_xlabel("season year")
+            ax_cover.set_ylabel("fraction")
+            ax_cover.set_ylim(0.0, 1.0)
+            ax_cover.legend(fontsize=6, loc="best")
+            _single_year_margin(ax_cover, cover_years)
+        else:
+            _skip(ax_cover, "no cover fractions")
+
+        footer = (
+            "min_consecutive=%d, min_patch=%d px, pseudo_n=%d; uncalibrated "
+            "starting thresholds, evidence for field triage."
+            % (
+                int(config.get("change_min_consecutive", 2)),
+                int(config.get("change_min_patch_px", 4)),
+                int(config.get("change_pseudo_n", 100)),
+            )
+        )
+        figure.suptitle("GeoSpectra audit changes - Phase 4", fontsize=13)
         figure.text(0.5, 0.01, footer, ha="center", fontsize=8)
         figure.tight_layout(rect=(0, 0.03, 1, 0.97))
         target = Path(path)

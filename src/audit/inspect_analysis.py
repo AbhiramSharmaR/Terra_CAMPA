@@ -15,7 +15,7 @@ from typing import Any, Mapping, Sequence
 from .cache import PlotPaths, read_json
 from .build_series import ANALYSIS_MANIFEST, verify_analysis_manifest
 from .inputs import verify_lightweight_inputs, verify_scene_inputs
-from .schemas import DID_COLUMNS
+from .schemas import COVER_COLUMNS, COVER_STATES, DID_COLUMNS
 
 
 def _load_json(path: Path) -> Any:
@@ -390,6 +390,151 @@ def _print_inference(plot_dir: Path, manifest: Mapping[str, Any]) -> None:
             print("  hansen: unavailable (%s)" % hansen.get("reason", "unknown"))
 
 
+def _print_cover(rows: list[dict[str, Any]]) -> None:
+    """Print the Phase 4 cover-state fractions table."""
+    plot_rows = [
+        row
+        for row in rows
+        if isinstance(row, Mapping) and str(row.get("region")) == "plot"
+    ]
+    plot_rows.sort(key=lambda row: int(row.get("season_year", 0)))
+    if not plot_rows:
+        print("Cover: no cover-state rows found.")
+        return
+    print("Cover-state mix (plot):")
+    print(
+        "  %-7s %-22s %-22s %-22s %-22s %-22s %-22s"
+        % ("season", "dense", "moderate", "sparse", "bare_soil", "built_up", "other")
+    )
+    for row in plot_rows:
+        print(
+            "  %-7s %-22s %-22s %-22s %-22s %-22s %-22s"
+            % (
+                row.get("season_year"),
+                _fmt_optional(row.get("dense_vegetation_fraction")),
+                _fmt_optional(row.get("moderate_vegetation_fraction")),
+                _fmt_optional(row.get("sparse_vegetation_fraction")),
+                _fmt_optional(row.get("bare_soil_fraction")),
+                _fmt_optional(row.get("built_up_fraction")),
+                _fmt_optional(row.get("other_fraction")),
+            )
+        )
+
+
+def _polygons_inside_plot(geojson_path: Path) -> list[str]:
+    """Return problem messages for change polygons in changes.geojson."""
+    problems: list[str] = []
+    import json
+
+    from shapely.geometry import shape
+
+    try:
+        collection = json.loads(geojson_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return ["could not parse changes.geojson: %s" % exc]
+    features = collection.get("features") or []
+    for index, feature in enumerate(features):
+        if not isinstance(feature, Mapping):
+            continue
+        geometry = feature.get("geometry")
+        if not geometry:
+            continue
+        try:
+            polygon = shape(geometry)
+        except Exception:
+            problems.append("changes.geojson feature %d has invalid geometry" % index)
+            continue
+        if polygon.is_empty:
+            continue
+        properties = feature.get("properties") or {}
+        if properties.get("change_class") not in (
+            "built_up_like",
+            "bare_or_cleared",
+            "vegetation_loss_other",
+        ):
+            problems.append(
+                "changes.geojson feature %d has unknown change_class" % index
+            )
+        if properties.get("n_pixels") is not None:
+            try:
+                if int(properties["n_pixels"]) <= 0:
+                    problems.append("changes.geojson feature %d has zero pixels" % index)
+            except (TypeError, ValueError):
+                problems.append("changes.geojson feature %d has non-integer n_pixels" % index)
+    return problems
+
+
+def _print_changes(audit_result: Mapping[str, Any], analysis_dir: Path) -> None:
+    """Print the Phase 4 encroachment/changes summary and checks."""
+    encroachment = audit_result.get("encroachment")
+    if not isinstance(encroachment, Mapping):
+        print("Changes: not present (Phase < 4 analysis).")
+        return
+    print("Changes (Phase 4):")
+    summary = encroachment.get("summary") or {}
+    totals = summary.get("totals") or {}
+    cleaning = summary.get("cleaning") or {}
+    persistence = summary.get("persistence") or {}
+    calibration = summary.get("calibration") or {}
+    print(
+        "  available=%s method=%s n_polygons=%s change_pixels=%s change_area_ha=%s"
+        % (
+            encroachment.get("available"),
+            encroachment.get("method"),
+            cleaning.get("n_polygons"),
+            totals.get("change_pixels"),
+            totals.get("change_area_ha"),
+        )
+    )
+    print(
+        "  classes=%s persistence_min=%s recovery=%s min_patch=%s"
+        % (
+            calibration.get("n_accepted"),
+            persistence.get("min_consecutive"),
+            persistence.get("recovery_consecutive"),
+            cleaning.get("min_patch_px"),
+        )
+    )
+    print(
+        "  calibration: n_accepted=%s observed_fraction=%s percentile=%s available=%s"
+        % (
+            calibration.get("n_accepted"),
+            _fmt_optional(calibration.get("observed_fraction")),
+            _fmt_optional(calibration.get("observed_percentile_in_placebo")),
+            calibration.get("available"),
+        )
+    )
+    s1 = summary.get("s1") or {}
+    hansen = summary.get("hansen") or {}
+    print(
+        "  s1_available=%s s1_seasons=%s hansen_available=%s hansen_loss_px=%s"
+        % (
+            s1.get("available"),
+            s1.get("seasons"),
+            hansen.get("available"),
+            hansen.get("total_loss_pixels_after_planting"),
+        )
+    )
+    for warning in encroachment.get("warnings") or []:
+        print("  changes warning: %s" % warning)
+    geojson_path = analysis_dir / "changes" / "changes.geojson"
+    if geojson_path.is_file():
+        try:
+            collection = json.loads(geojson_path.read_text(encoding="utf-8"))
+            n_features = len(collection.get("features") or [])
+        except Exception:
+            n_features = -1
+        problems = _polygons_inside_plot(geojson_path)
+        if problems:
+            print("  polygon checks:")
+            for problem in problems:
+                print("    %s" % problem)
+        elif n_features >= 0:
+            print("  changes.geojson: %d feature(s) parsed OK" % n_features)
+    else:
+        print("  changes.geojson: missing")
+
+
 def inspect_analysis(plot_dir: str | Path) -> int:
     folder = Path(plot_dir)
     if not folder.is_dir():
@@ -488,7 +633,48 @@ def inspect_analysis(plot_dir: str | Path) -> int:
         )
         if not inference_chart.is_file() and not inference_failed:
             consistency.append("charts/inference.png is missing")
+    if int(manifest.get("phase", 2)) >= 4:
+        cover_path = analysis_dir / "series" / "cover_fractions.csv"
+        if not cover_path.is_file():
+            consistency.append("series/cover_fractions.csv is missing")
+        else:
+            with cover_path.open("r", encoding="utf-8", newline="") as handle:
+                header = next(csv.reader(handle), [])
+            if tuple(header) != COVER_COLUMNS:
+                consistency.append("series/cover_fractions.csv has the wrong header")
+        for relative in (
+            "changes/change_class.tif",
+            "changes/change_first_date.tif",
+            "changes/persists.tif",
+            "changes/changes.geojson",
+            "changes/changes_summary.json",
+        ):
+            if not (analysis_dir / relative).is_file():
+                consistency.append("%s is missing" % relative)
+        changes_chart = analysis_dir / "charts" / "changes.png"
+        changes_failed = any(
+            str(warning).startswith("CHART_FAILED")
+            and "changes" in str(warning).lower()
+            for warning in manifest.get("warnings") or []
+        )
+        if not changes_chart.is_file() and not changes_failed:
+            consistency.append("charts/changes.png is missing")
     _print_inference(folder, manifest)
+
+    cover_rows: list[dict[str, Any]] = []
+    cover_path = analysis_dir / "series" / "cover_fractions.csv"
+    if cover_path.is_file():
+        cover_rows = _rows(cover_path)
+    _print_cover(cover_rows)
+
+    result_path = folder / "audit_result.json"
+    audit_result: Mapping[str, Any] = {}
+    if result_path.is_file():
+        try:
+            audit_result = _load_json(result_path)
+        except Exception:
+            audit_result = {}
+    _print_changes(audit_result, analysis_dir)
 
     chart_path = analysis_dir / "charts" / "trajectory.png"
     chart_failed = any(

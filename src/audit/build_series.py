@@ -20,7 +20,12 @@ from .cache import (
     read_json,
     write_json_atomic,
 )
-from .charts import render_inference_chart, render_trajectory_chart
+from .charts import (
+    render_changes_chart,
+    render_inference_chart,
+    render_trajectory_chart,
+)
+from .changes import build_changes, compute_change_baseline
 from .config import (
     ConfigError,
     acquisition_fingerprint,
@@ -31,8 +36,14 @@ from .config import (
     register_inputs_digest,
 )
 from .control import select_control
+from .cover import baseline_class_mix, build_cover_rows, write_cover_fractions
 from .hashing import canonical_json_bytes, sha256_file, sha256_hex
-from .inference import run_inference, write_did_seasons, write_placebo_dids
+from .inference import (
+    run_inference,
+    write_did_seasons,
+    write_placebo_dids,
+    write_placebo_summary,
+)
 from .inputs import (
     collect_lightweight_hashes,
     collect_scene_hashes,
@@ -78,7 +89,7 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def planned_outputs(phase: int = 3) -> list[str]:
+def planned_outputs(phase: int = 4) -> list[str]:
     outputs = [
         "baseline/baseline_features.tif",
         "baseline/baseline_summary.json",
@@ -97,7 +108,20 @@ def planned_outputs(phase: int = 3) -> list[str]:
                 "series/did_seasons.csv",
                 "series/placebo_dids.csv",
                 "persistence/persistence.json",
+                "inference/placebo_summary.json",
                 "charts/inference.png",
+            ]
+        )
+    if int(phase) >= 4:
+        outputs.extend(
+            [
+                "changes/change_class.tif",
+                "changes/change_first_date.tif",
+                "changes/persists.tif",
+                "changes/changes.geojson",
+                "changes/changes_summary.json",
+                "series/cover_fractions.csv",
+                "charts/changes.png",
             ]
         )
     return outputs
@@ -235,7 +259,7 @@ def _print_dry_run(
     manifest: Mapping[str, Any],
     statuses: Mapping[str, str],
     akey: str,
-    phase: int = 3,
+    phase: int = 4,
 ) -> None:
     print("GeoSpectra Phase %d analysis plan (dry run)" % int(phase))
     print("  Plot: %s (%s)" % (plot.plot_id, plot.name))
@@ -390,15 +414,15 @@ def run_analysis(
     """Run or plan the analysis for one plot.
 
     ``phase=2`` keeps the historical Phase 2 behaviour used by the existing
-    test suite.  The CLI defaults to ``phase=3`` so one command produces both
-    Phase 2 and Phase 3 outputs.
+    test suite.  The CLI defaults to ``phase=4`` so one command produces every
+    phase's outputs.
     """
     try:
         phase_number = int(phase)
     except (TypeError, ValueError) as exc:
-        raise AnalysisError("phase must be 2 or 3.") from exc
-    if phase_number not in (2, 3):
-        raise AnalysisError("phase must be 2 or 3.")
+        raise AnalysisError("phase must be 2, 3 or 4.") from exc
+    if phase_number not in (2, 3, 4):
+        raise AnalysisError("phase must be 2, 3 or 4.")
     plot, boundary, paths = resolve_paths(plot_path, cfg, out_root)
     manifest = _read_manifest(paths)
     statuses = _source_statuses(manifest)
@@ -443,7 +467,9 @@ def run_analysis(
         shutil.rmtree(analysis_dir)
     folders = ["baseline", "control", "series", "composites", "charts"]
     if phase_number >= 3:
-        folders.append("persistence")
+        folders.extend(["persistence", "inference"])
+    if phase_number >= 4:
+        folders.append("changes")
     for folder in folders:
         (analysis_dir / folder).mkdir(parents=True, exist_ok=True)
 
@@ -598,6 +624,10 @@ def run_analysis(
         placebo_rows = list(inference_result["placebo_rows"])
         write_did_seasons(analysis_dir / "series" / "did_seasons.csv", did_rows)
         write_placebo_dids(analysis_dir / "series" / "placebo_dids.csv", placebo_rows)
+        placebo_summary_path = (
+            analysis_dir / "inference" / "placebo_summary.json"
+        )
+        write_placebo_summary(placebo_summary_path, inference_result, cfg)
         persistence_section = build_persistence(
             paths,
             cfg,
@@ -631,11 +661,81 @@ def run_analysis(
                 "persistence": _relative(
                     analysis_dir / "persistence" / "persistence.json", paths.plot_dir
                 ),
+                "placebo_summary": _relative(
+                    placebo_summary_path, paths.plot_dir
+                ),
             }
         )
         audit_result["run"]["phase_completed"] = 3
         audit_result["inference"] = inference_section
         audit_result["persistence"] = persistence_section
+
+    cover_rows: list[dict[str, Any]] = []
+    if phase_number >= 4:
+        change_baseline = compute_change_baseline(paths, cfg, plot)
+        change_result = build_changes(
+            paths,
+            cfg,
+            plot,
+            analysis_dir=analysis_dir,
+            baseline=change_baseline,
+        )
+        encroachment = change_result["encroachment"]
+        warnings.extend(encroachment.get("warnings") or [])
+        cover_rows = build_cover_rows(
+            analysis_dir,
+            cfg,
+            plot,
+            plot_mask=regions.plot_mask,
+            control_mask=control_mask,
+            plot_id=plot.plot_id,
+        )
+        write_cover_fractions(
+            analysis_dir / "series" / "cover_fractions.csv", cover_rows
+        )
+        audit_result["baseline"]["class_mix"] = baseline_class_mix(
+            change_baseline["ndvi"],
+            change_baseline["bsi"],
+            change_baseline["ndbi"],
+            regions.plot_mask,
+            cfg,
+        )
+        audit_result["encroachment"] = encroachment
+        changes_chart_warnings = render_changes_chart(
+            analysis_dir / "charts" / "changes.png",
+            summary=change_result["summary"],
+            cover_rows=cover_rows,
+            cfg=cfg,
+        )
+        warnings.extend(changes_chart_warnings)
+        files.update(
+            {
+                "change_class": _relative(
+                    analysis_dir / "changes" / "change_class.tif", paths.plot_dir
+                ),
+                "change_first_date": _relative(
+                    analysis_dir / "changes" / "change_first_date.tif",
+                    paths.plot_dir,
+                ),
+                "persists": _relative(
+                    analysis_dir / "changes" / "persists.tif", paths.plot_dir
+                ),
+                "changes_geojson": _relative(
+                    analysis_dir / "changes" / "changes.geojson", paths.plot_dir
+                ),
+                "changes_summary": _relative(
+                    analysis_dir / "changes" / "changes_summary.json",
+                    paths.plot_dir,
+                ),
+                "cover_fractions": _relative(
+                    analysis_dir / "series" / "cover_fractions.csv", paths.plot_dir
+                ),
+                "changes_chart": _relative(
+                    analysis_dir / "charts" / "changes.png", paths.plot_dir
+                ),
+            }
+        )
+        audit_result["run"]["phase_completed"] = 4
 
     audit_result["run"]["code_commit"] = version["commit"]
     audit_result["run"]["code_dirty"] = version["dirty"]
@@ -707,9 +807,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--phase",
         type=int,
-        choices=(2, 3),
-        default=3,
-        help="Analysis phase to produce (2 = descriptive only, 3 = Phase 2 plus inference).",
+        choices=(2, 3, 4),
+        default=4,
+        help=(
+            "Analysis phase to produce (2 = descriptive only, 3 = Phase 2 plus "
+            "inference, 4 = all phases plus change detection)."
+        ),
     )
     parser.add_argument("--plot", required=True, help="Path to plot.json.")
     parser.add_argument("--config", default=None, help="Optional JSON config override.")

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import re
 from dataclasses import asdict, dataclass, fields
 from datetime import date
@@ -98,6 +99,27 @@ _ANALYSIS_FIELDS = (
     "drop_probability",
     "rain_confound_pp",
     "mde_multiplier",
+    # Addendum A: robust placebo calibration (analysis-only).
+    "placebo_tight_ndvi_abs",
+    "placebo_tight_bsi_abs",
+    # Phase 4: pixel-level change detection and cover-state mix (analysis-only).
+    "change_min_consecutive",
+    "change_ndvi_drop",
+    "change_builtup_ndvi_drop",
+    "change_ndbi_rise",
+    "change_bsi_rise",
+    "change_z_min",
+    "change_sigma_floor",
+    "change_min_patch_px",
+    "change_min_baseline_obs",
+    "s1_support_vv_db",
+    "change_recovery_consecutive",
+    "cover_ndvi_dense",
+    "cover_ndvi_moderate",
+    "cover_ndvi_sparse",
+    "cover_bare_bsi_min",
+    "cover_builtup_ndbi_min",
+    "change_pseudo_n",
 )
 
 
@@ -232,6 +254,38 @@ class AuditConfig:
     drop_probability: float = 0.90
     rain_confound_pp: float = 40.0
     mde_multiplier: float = 2.8
+
+    # --- Addendum A: robust placebo calibration (analysis-only) ---
+    # These are absolute baseline-index calipers used only to describe the
+    # tight subset of already accepted pseudo-plots.  They are uncalibrated
+    # starting values, not a classification threshold.
+    placebo_tight_ndvi_abs: float = 0.05
+    placebo_tight_bsi_abs: float = 0.03
+
+    # --- Phase 4: pixel-level change detection (analysis-only) ---
+    # All values are deliberately labelled uncalibrated starting points.  The
+    # detector is descriptive evidence, not a legal or compliance verdict.
+    change_min_consecutive: int = 2
+    change_ndvi_drop: float = 0.10
+    change_builtup_ndvi_drop: float = 0.08
+    change_ndbi_rise: float = 0.05
+    change_bsi_rise: float = 0.05
+    change_z_min: float = 2.0
+    change_sigma_floor: float = 0.02
+    change_min_patch_px: int = 4
+    change_min_baseline_obs: int = 2
+    s1_support_vv_db: float = 1.0
+    change_recovery_consecutive: int = 2
+    change_pseudo_n: int = 100
+
+    # --- Phase 4: descriptive cover-state mix (analysis-only) ---
+    # Ordered NDVI thresholds: dense > moderate > sparse.  Bare soil and
+    # built-up are checked by BSI and NDBI respectively.
+    cover_ndvi_dense: float = 0.60
+    cover_ndvi_moderate: float = 0.40
+    cover_ndvi_sparse: float = 0.20
+    cover_bare_bsi_min: float = 0.15
+    cover_builtup_ndbi_min: float = 0.05
 
     def __post_init__(self) -> None:
         if self.seasonal_window is None:
@@ -479,6 +533,101 @@ class AuditConfig:
             _as_positive_float(self.mde_multiplier, "mde_multiplier"),
         )
 
+        # --- Addendum A: robust placebo calibration ---
+        object.__setattr__(
+            self,
+            "placebo_tight_ndvi_abs",
+            _as_positive_float(
+                self.placebo_tight_ndvi_abs,
+                "placebo_tight_ndvi_abs",
+                allow_zero=True,
+            ),
+        )
+        object.__setattr__(
+            self,
+            "placebo_tight_bsi_abs",
+            _as_positive_float(
+                self.placebo_tight_bsi_abs,
+                "placebo_tight_bsi_abs",
+                allow_zero=True,
+            ),
+        )
+
+        # --- Phase 4: pixel-level change detection ---
+        consecutive = _as_positive_int(
+            self.change_min_consecutive, "change_min_consecutive"
+        )
+        if consecutive < 1:
+            raise ConfigError("change_min_consecutive must be at least 1.")
+        object.__setattr__(self, "change_min_consecutive", consecutive)
+        for field_name in (
+            "change_ndvi_drop",
+            "change_builtup_ndvi_drop",
+            "change_ndbi_rise",
+            "change_bsi_rise",
+            "change_z_min",
+            "change_sigma_floor",
+        ):
+            object.__setattr__(
+                self,
+                field_name,
+                _as_positive_float(getattr(self, field_name), field_name),
+            )
+        object.__setattr__(
+            self,
+            "change_min_patch_px",
+            _as_positive_int(self.change_min_patch_px, "change_min_patch_px"),
+        )
+        object.__setattr__(
+            self,
+            "change_min_baseline_obs",
+            _as_positive_int(
+                self.change_min_baseline_obs, "change_min_baseline_obs"
+            ),
+        )
+        object.__setattr__(
+            self,
+            "s1_support_vv_db",
+            _as_positive_float(
+                self.s1_support_vv_db, "s1_support_vv_db", allow_zero=True
+            ),
+        )
+        recovery = _as_positive_int(
+            self.change_recovery_consecutive, "change_recovery_consecutive"
+        )
+        if recovery < 1:
+            raise ConfigError("change_recovery_consecutive must be at least 1.")
+        object.__setattr__(self, "change_recovery_consecutive", recovery)
+        object.__setattr__(
+            self,
+            "change_pseudo_n",
+            _as_positive_int(self.change_pseudo_n, "change_pseudo_n"),
+        )
+
+        # --- Phase 4: cover-state thresholds ---
+        cover_values: dict[str, float] = {}
+        for field_name in (
+            "cover_ndvi_dense",
+            "cover_ndvi_moderate",
+            "cover_ndvi_sparse",
+            "cover_bare_bsi_min",
+            "cover_builtup_ndbi_min",
+        ):
+            value = float(getattr(self, field_name))
+            if not math.isfinite(value) or not -1.0 <= value <= 1.0:
+                raise ConfigError("%s must be in [-1, 1]." % field_name)
+            cover_values[field_name] = value
+            object.__setattr__(self, field_name, value)
+        if not (
+            cover_values["cover_ndvi_dense"]
+            > cover_values["cover_ndvi_moderate"]
+            > cover_values["cover_ndvi_sparse"]
+        ):
+            raise ConfigError(
+                "cover_ndvi_dense must be > cover_ndvi_moderate > "
+                "cover_ndvi_sparse."
+            )
+
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-ready deep copy of the configuration."""
         payload = asdict(self)
@@ -554,9 +703,9 @@ def analysis_key(
     cfg: AuditConfig,
     inputs_digest: str | None = None,
 ) -> str:
-    """First 16 hex characters of the Phase 3 analysis output key.
+    """First 16 hex characters of the Phase 4 analysis output key.
 
-    The canonical payload is ``{cache_key, analysis_fingerprint, phase: 3,
+    The canonical payload is ``{cache_key, analysis_fingerprint, phase: 4,
     inputs_digest}``.  When ``inputs_digest`` is omitted, the value registered
     by the most recent in-process analysis run is used; if no run has happened,
     the digest key is omitted.  This keeps the historical two-argument helper
@@ -569,7 +718,7 @@ def analysis_key(
     payload: dict[str, Any] = {
         "cache_key": str(cache_key),
         "analysis_fingerprint": analysis_fingerprint(cfg),
-        "phase": 3,
+        "phase": 4,
     }
     if inputs_digest is not None:
         payload["inputs_digest"] = str(inputs_digest)

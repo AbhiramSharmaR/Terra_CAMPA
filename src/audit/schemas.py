@@ -140,6 +140,24 @@ PLACEBO_COLUMNS = (
     "did",
 )
 
+# Phase 4 descriptive cover-state mix.  The order is part of the CSV
+# contract: dense, moderate, sparse, bare soil, built-up, other.
+COVER_STATES = (
+    "dense_vegetation",
+    "moderate_vegetation",
+    "sparse_vegetation",
+    "bare_soil",
+    "built_up",
+    "other",
+)
+COVER_COLUMNS = (
+    "plot_id",
+    "season_year",
+    "region",
+    "n_pixels",
+    "n_valid_pixels",
+) + tuple("%s_fraction" % state for state in COVER_STATES)
+
 BOUNDARY_REPORT_KEYS = (
     "plot_id",
     "source_format",
@@ -744,6 +762,60 @@ def validate_audit_result(payload: Mapping[str, Any]) -> list[str]:
                 problems.append("AuditResult.persistence is missing key: %s" % key)
         if "series" in persistence and not isinstance(persistence["series"], list):
             problems.append("AuditResult.persistence.series must be a list.")
+
+    # Phase 4 additive validation: the baseline may now carry a descriptive
+    # class mix, and encroachment becomes an object.
+    baseline = payload.get("baseline")
+    if isinstance(baseline, Mapping) and baseline.get("class_mix") is not None:
+        class_mix = baseline["class_mix"]
+        if not isinstance(class_mix, Mapping):
+            problems.append("AuditResult.baseline.class_mix must be null or an object.")
+        else:
+            if "fractions" in class_mix and not isinstance(
+                class_mix["fractions"], Mapping
+            ):
+                problems.append(
+                    "AuditResult.baseline.class_mix.fractions must be an object."
+                )
+            if "states" in class_mix and not isinstance(class_mix["states"], list):
+                problems.append(
+                    "AuditResult.baseline.class_mix.states must be a list."
+                )
+    encroachment = payload.get("encroachment")
+    if isinstance(encroachment, Mapping):
+        for key in (
+            "available",
+            "method",
+            "classes",
+            "summary",
+            "calibration",
+            "files",
+            "config",
+            "warnings",
+        ):
+            if key not in encroachment:
+                problems.append("AuditResult.encroachment is missing key: %s" % key)
+        if encroachment.get("method") not in (
+            None,
+            "control_adjusted_pixel_change",
+        ):
+            problems.append("AuditResult.encroachment.method is not recognised.")
+        if "summary" in encroachment and not isinstance(
+            encroachment["summary"], Mapping
+        ):
+            problems.append("AuditResult.encroachment.summary must be an object.")
+        if "calibration" in encroachment and not isinstance(
+            encroachment["calibration"], Mapping
+        ):
+            problems.append("AuditResult.encroachment.calibration must be an object.")
+        if "classes" in encroachment and not isinstance(
+            encroachment["classes"], list
+        ):
+            problems.append("AuditResult.encroachment.classes must be a list.")
+        if "warnings" in encroachment and not isinstance(
+            encroachment["warnings"], list
+        ):
+            problems.append("AuditResult.encroachment.warnings must be a list.")
 
     verdict = payload.get("verdict")
     if verdict is not None:

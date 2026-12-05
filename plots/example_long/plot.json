@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0",
+  "plot_id": "example_long",
+  "name": "Long-window null plot (pipeline test, never planted)",
+  "boundary": {"path": "boundary.geojson"},
+  "plantation_start_date": "2020-07-01",
+  "audit_end_date": "2025-04-30",
+  "reported_area_ha": 4.0,
+  "synthetic": true,
+  "source_note": "Pipeline test: same polygon as the example plot with an arbitrary start date. No real planting occurred.",
+  "expected_verdict": null,
+  "metadata": {"purpose": "multi-season null test bed"}
+}

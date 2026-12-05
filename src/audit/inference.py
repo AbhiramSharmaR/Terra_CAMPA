@@ -25,6 +25,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 from .control import CONTROL_CODES
+from .placement import translation_placements
 from .schemas import DID_COLUMNS, PLACEBO_COLUMNS
 from .seasons import audit_seasons, baseline_seasons
 from .stats import (
@@ -35,6 +36,7 @@ from .stats import (
     mde,
     percentile_ci,
     prob_gt,
+    robust_summary,
 )
 from .timeseries import _fmt, _read_composite, _write_csv, rainfall_for_season, read_rainfall
 
@@ -330,6 +332,51 @@ def _build_placebo_pool(
     }
 
 
+def _placebo_percentile(values: np.ndarray, observed: float | None) -> float | None:
+    """Percentile (0-100) of the observed value in the placebo distribution.
+
+    Defined as ``100 * share(values <= observed)``.  It is a descriptive
+    calibration position, not a p-value.
+    """
+    array = np.asarray(values, dtype=np.float64)
+    array = array[np.isfinite(array)]
+    if observed is None or array.size == 0 or not math.isfinite(float(observed)):
+        return None
+    return float(100.0 * np.mean(array <= float(observed)))
+
+
+def _placebo_season_stats(
+    values: np.ndarray,
+    observed: float | None,
+    *,
+    minimum: int = PLACEBO_MIN_USED,
+) -> dict[str, Any]:
+    values = np.asarray(values, dtype=np.float64)
+    values = values[np.isfinite(values)]
+    result: dict[str, Any] = {
+        "available": bool(values.size >= int(minimum)),
+        "reason": (
+            None
+            if values.size >= int(minimum)
+            else "fewer than %d accepted pseudo-plots" % int(minimum)
+        ),
+        "n_used": int(values.size),
+        "p_two_sided": None,
+        "sd": None,
+        "robust": robust_summary(values),
+        "observed_percentile_in_placebo": _placebo_percentile(values, observed),
+    }
+    if values.size >= int(minimum):
+        p_value = None
+        if observed is not None and math.isfinite(float(observed)):
+            extreme = int(np.count_nonzero(np.abs(values) >= abs(float(observed))))
+            p_value = float((1 + extreme) / (1 + values.size))
+        result["p_two_sided"] = p_value
+        if values.size > 1:
+            result["sd"] = float(np.std(values, ddof=1))
+    return result
+
+
 def _placebo_search(
     pool: Mapping[str, Any],
     codes: np.ndarray,
@@ -339,13 +386,25 @@ def _placebo_search(
     observed_did: Mapping[int, float | None],
     cfg: Any,
     rng: np.random.Generator,
+    *,
+    baseline_bsi: np.ndarray | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Translate the plot pixel set and collect placebo DiD values."""
+    """Translate the plot pixel set and collect placebo DiD values.
+
+    ``baseline_bsi`` is optional and only used for Addendum A's tight subset;
+    the original positional call signature remains valid.
+    """
+    tight_calipers = {
+        "ndvi_abs": float(getattr(cfg, "placebo_tight_ndvi_abs", 0.05)),
+        "bsi_abs": float(getattr(cfg, "placebo_tight_bsi_abs", 0.03)),
+    }
     if not pool.get("available"):
         return [], {
             "available": False,
             "reason": pool.get("reason", "placebo unavailable"),
             "seasons": {},
+            "tight_calipers": tight_calipers,
+            "n_tight": 0,
         }
     plot_rows = np.asarray(pool["plot_rows"], dtype=np.int64)
     plot_cols = np.asarray(pool["plot_cols"], dtype=np.int64)
@@ -355,10 +414,6 @@ def _placebo_search(
     height, width = codes.shape
     resolution = float(getattr(cfg, "resolution_m", 10.0))
     ring_px = int(math.ceil(float(cfg.control_outer_m) / max(resolution, 1e-9)))
-    span_rows = int(plot_rows.max() - plot_rows.min() + 1)
-    span_cols = int(plot_cols.max() - plot_cols.min() + 1)
-    max_row_offset = max(1, ring_px + span_rows)
-    max_col_offset = max(1, ring_px + span_cols)
 
     control_rows, control_cols = np.nonzero(selected)
     control_flat = control_rows.astype(np.int64) * width + control_cols.astype(np.int64)
@@ -375,50 +430,46 @@ def _placebo_search(
         lookup[flat] = values
         control_change_by_season[year] = lookup[control_flat]
 
-    target = int(cfg.placebo_n)
-    max_attempts = 50 * max(1, target)
-    minimum_fraction = float(cfg.placebo_inside_fraction)
-    accepted: list[dict[str, Any]] = []
-    attempts = 0
-    while len(accepted) < target and attempts < max_attempts:
-        attempts += 1
-        offset_row = int(rng.integers(-max_row_offset, max_row_offset + 1))
-        offset_col = int(rng.integers(-max_col_offset, max_col_offset + 1))
-        rows = plot_rows + offset_row
-        cols = plot_cols + offset_col
-        if (
-            np.any(rows < 0)
-            or np.any(rows >= height)
-            or np.any(cols < 0)
-            or np.any(cols >= width)
-        ):
-            continue
-        if np.any(plot_mask[rows, cols]):
-            continue
-        inside_fraction = float(np.mean(usable[rows, cols]))
-        if inside_fraction < minimum_fraction:
-            continue
-        pseudo_baseline = np.asarray(baseline_ndvi, dtype=np.float64)[rows, cols]
-        if not np.all(np.isfinite(pseudo_baseline)):
-            continue
-        if abs(float(np.mean(pseudo_baseline)) - float(pool["plot_mean"])) > float(pool["caliper"]):
-            continue
+    accepted, attempts = translation_placements(
+        plot_rows,
+        plot_cols,
+        plot_mask,
+        usable,
+        control_flat,
+        height=height,
+        width=width,
+        ring_px=ring_px,
+        plot_mean=float(pool["plot_mean"]),
+        caliper=float(pool["caliper"]),
+        minimum_fraction=float(cfg.placebo_inside_fraction),
+        target=int(cfg.placebo_n),
+        rng=rng,
+        baseline_ndvi=baseline_ndvi,
+        baseline_bsi=baseline_bsi,
+    )
 
-        pseudo_flat = rows.astype(np.int64) * width + cols.astype(np.int64)
-        # Exclude any pseudo-plot pixel from the control set.
-        keep_control = ~np.isin(control_flat, pseudo_flat, assume_unique=False)
-        if not np.any(keep_control):
-            continue
-        accepted.append(
-            {
-                "offset_row": offset_row,
-                "offset_col": offset_col,
-                "rows": rows,
-                "cols": cols,
-                "pseudo_flat": pseudo_flat,
-                "keep_control": keep_control,
-            }
-        )
+    tight_ids: set[str] = set()
+    if baseline_bsi is not None:
+        ndvi_values = np.asarray(baseline_ndvi, dtype=np.float64)
+        bsi_values = np.asarray(baseline_bsi, dtype=np.float64)
+        plot_valid = plot_mask & np.isfinite(ndvi_values) & np.isfinite(bsi_values)
+        plot_bsi_values = bsi_values[plot_valid]
+        if plot_bsi_values.size:
+            plot_bsi_mean = float(np.mean(plot_bsi_values))
+            for index, item in enumerate(accepted, start=1):
+                rows = item["rows"]
+                cols = item["cols"]
+                pseudo_ndvi = ndvi_values[rows, cols]
+                pseudo_bsi = bsi_values[rows, cols]
+                if not (np.all(np.isfinite(pseudo_ndvi)) and np.all(np.isfinite(pseudo_bsi))):
+                    continue
+                if (
+                    abs(float(np.mean(pseudo_ndvi)) - float(pool["plot_mean"]))
+                    <= tight_calipers["ndvi_abs"]
+                    and abs(float(np.mean(pseudo_bsi)) - plot_bsi_mean)
+                    <= tight_calipers["bsi_abs"]
+                ):
+                    tight_ids.add("placebo_%04d" % index)
 
     placebo_rows: list[dict[str, Any]] = []
     season_stats: dict[str, Any] = {}
@@ -454,28 +505,21 @@ def _placebo_search(
             [row["did"] for row in placebo_rows if row["season_year"] == year],
             dtype=np.float64,
         )
-        values = values[np.isfinite(values)]
         observed = observed_did.get(year)
-        if values.size < PLACEBO_MIN_USED:
-            season_stats[str(year)] = {
-                "available": False,
-                "reason": "fewer than %d accepted pseudo-plots" % PLACEBO_MIN_USED,
-                "n_used": int(values.size),
-                "p_two_sided": None,
-                "sd": None,
-            }
-        else:
-            p_value = None
-            if observed is not None and math.isfinite(float(observed)):
-                extreme = int(np.count_nonzero(np.abs(values) >= abs(float(observed))))
-                p_value = float((1 + extreme) / (1 + values.size))
-            season_stats[str(year)] = {
-                "available": True,
-                "reason": None,
-                "n_used": int(values.size),
-                "p_two_sided": p_value,
-                "sd": float(np.std(values, ddof=1)) if values.size > 1 else None,
-            }
+        stats = _placebo_season_stats(values, observed)
+        tight_values = np.asarray(
+            [
+                row["did"]
+                for row in placebo_rows
+                if row["season_year"] == year
+                and row["pseudo_plot_id"] in tight_ids
+            ],
+            dtype=np.float64,
+        )
+        tight = _placebo_season_stats(tight_values, observed)
+        tight["calipers"] = dict(tight_calipers)
+        stats["tight"] = tight
+        season_stats[str(year)] = stats
     summary = {
         "available": bool(accepted),
         "reason": None if accepted else "no pseudo-plots satisfied the constraints",
@@ -484,6 +528,8 @@ def _placebo_search(
         "n_accepted": int(len(accepted)),
         "inside_fraction_min": float(cfg.placebo_inside_fraction),
         "baseline_caliper_std": float(cfg.placebo_baseline_caliper_std),
+        "tight_calipers": tight_calipers,
+        "n_tight": int(len(tight_ids)),
         "seasons": season_stats,
     }
     return placebo_rows, summary
@@ -795,6 +841,7 @@ def run_inference(
         observed_did,
         cfg,
         rng,
+        baseline_bsi=baseline_bsi,
     )
     for row in rows:
         stats = placebo_summary.get("seasons", {}).get(str(row["season_year"]), {})
@@ -862,6 +909,90 @@ def run_inference(
     }
 
 
+PLACEBO_SUMMARY_FILE = "inference/placebo_summary.json"
+
+
+def build_placebo_summary(
+    inference_result: Mapping[str, Any],
+    cfg: Any,
+) -> dict[str, Any]:
+    """Assemble Addendum A's robust placebo calibration summary.
+
+    The summary is additive: it reads the already-accepted placements and does
+    not consume randomness, so the Phase 3 CSV outputs are unchanged.
+    """
+    audit = inference_result.get("audit_section") or {}
+    placebo = audit.get("placebo") or {}
+    seasons: dict[str, Any] = {}
+    for row in inference_result.get("rows") or []:
+        year = str(int(row.get("season_year")))
+        stats = (placebo.get("seasons") or {}).get(year) or {}
+        tight = stats.get("tight") or {}
+        seasons[year] = {
+            "season_year": int(row.get("season_year")),
+            "observed_did": _optional_float(row.get("did")),
+            "available": bool(stats.get("available")),
+            "n_used": stats.get("n_used"),
+            "empirical_p_two_sided": stats.get("p_two_sided"),
+            "observed_percentile_in_placebo": stats.get(
+                "observed_percentile_in_placebo"
+            ),
+            "robust": stats.get("robust") or robust_summary([]),
+            "tight": {
+                "available": bool(tight.get("available")),
+                "n_used": tight.get("n_used"),
+                "empirical_p_two_sided": tight.get("p_two_sided"),
+                "observed_percentile_in_placebo": tight.get(
+                    "observed_percentile_in_placebo"
+                ),
+                "robust": tight.get("robust") or robust_summary([]),
+            },
+        }
+    return {
+        "method": str(placebo.get("method") or "spatial_translation_randomisation"),
+        "available": bool(placebo.get("available")),
+        "n_accepted": placebo.get("n_accepted"),
+        "n_tight": placebo.get("n_tight"),
+        "tight_calipers": placebo.get("tight_calipers")
+        or {
+            "ndvi_abs": float(getattr(cfg, "placebo_tight_ndvi_abs", 0.05)),
+            "bsi_abs": float(getattr(cfg, "placebo_tight_bsi_abs", 0.03)),
+        },
+        "seasons": seasons,
+        "definitions": {
+            "observed_percentile_in_placebo": (
+                "100 * share of accepted placebo DiD values at or below the "
+                "observed DiD; 0-100 descriptive scale."
+            ),
+            "mad": "unscaled median absolute deviation.",
+            "tight": (
+                "Subset of the main accepted placements whose pseudo-plot mean "
+                "baseline NDVI and BSI are also within the absolute tight "
+                "calipers."
+            ),
+        },
+        "notes": [
+            "Robust statistics describe the placebo distribution; they do not "
+            "replace the empirical two-sided p-value.",
+            "The tight subset is a calibration diagnostic and is not used to "
+            "change the observed estimate.",
+        ],
+    }
+
+
+def write_placebo_summary(
+    path: str | Path,
+    inference_result: Mapping[str, Any],
+    cfg: Any,
+) -> dict[str, Any]:
+    """Write ``inference/placebo_summary.json`` atomically."""
+    from .cache import write_json_atomic
+
+    payload = build_placebo_summary(inference_result, cfg)
+    write_json_atomic(Path(path), payload)
+    return payload
+
+
 def write_did_seasons(path: str | Path, rows: Sequence[Mapping[str, Any]]) -> None:
     """Write ``series/did_seasons.csv`` with the Phase 3 column contract."""
     formatted = []
@@ -919,9 +1050,12 @@ __all__ = [
     "DID_COLUMNS",
     "InferenceError",
     "PLACEBO_MIN_USED",
+    "PLACEBO_SUMMARY_FILE",
+    "build_placebo_summary",
     "read_control_codes",
     "read_hansen_context",
     "run_inference",
     "write_did_seasons",
     "write_placebo_dids",
+    "write_placebo_summary",
 ]

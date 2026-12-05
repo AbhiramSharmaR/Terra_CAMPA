@@ -420,6 +420,46 @@ def mde(se: float | None, multiplier: float) -> float | None:
     return float(factor * se_value)
 
 
+def robust_summary(values: Any) -> dict[str, Any]:
+    """Return descriptive and robust statistics over finite values.
+
+    ``mad`` is the unscaled median absolute deviation.  ``p05``/``p95`` are
+    empirical percentiles.  Unavailable entries are ``None`` rather than NaN so
+    the result can be serialised as strict JSON.
+    """
+    array = np.asarray(values, dtype=np.float64).ravel()
+    array = array[np.isfinite(array)]
+    n = int(array.size)
+    result: dict[str, Any] = {
+        "n": n,
+        "mean": None,
+        "median": None,
+        "sd": None,
+        "mad": None,
+        "p05": None,
+        "p95": None,
+        "min": None,
+        "max": None,
+    }
+    if n == 0:
+        return result
+    median = float(np.median(array))
+    result.update(
+        {
+            "mean": float(np.mean(array)),
+            "median": median,
+            "mad": float(np.median(np.abs(array - median))),
+            "p05": float(np.percentile(array, 5.0)),
+            "p95": float(np.percentile(array, 95.0)),
+            "min": float(np.min(array)),
+            "max": float(np.max(array)),
+        }
+    )
+    if n > 1:
+        result["sd"] = float(np.std(array, ddof=1))
+    return result
+
+
 def finite_mean(values: Any) -> float | None:
     """Mean over finite values, or ``None`` when nothing is finite."""
     array = np.asarray(values, dtype=np.float64).ravel()
@@ -455,6 +495,7 @@ __all__ = [
     "percentile_ci",
     "prob_gt",
     "probability_ge",
+    "robust_summary",
     "single_changepoint",
     "theil_sen",
 ]

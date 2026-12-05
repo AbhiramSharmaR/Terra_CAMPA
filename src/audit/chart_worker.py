@@ -43,6 +43,15 @@ def main(argv: list[str] | None = None) -> int:
             persistence=payload.get("persistence") or {},
             config=payload.get("config") or {},
         )
+    elif payload.get("kind") == "changes":
+        from src.audit.charts import make_changes_chart
+
+        warnings = make_changes_chart(
+            output_path,
+            summary=payload.get("summary") or {},
+            cover_rows=payload.get("cover_rows") or [],
+            config=payload.get("config") or {},
+        )
     else:
         rainfall = {
             (int(year), int(month)): float(value)
