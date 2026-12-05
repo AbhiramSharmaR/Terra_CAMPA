@@ -156,7 +156,7 @@ class AuditConfig:
     )
     chirps_erddap_variable: str = "precip"
     hansen_enabled: bool = True
-    hansen_version: str = "GFC-2023-v1.11"
+    hansen_version: str = "GFC-2025-v1.13"
     hansen_base_url: str = (
         "https://storage.googleapis.com/earthenginepartners-hansen/{version}/"
     )

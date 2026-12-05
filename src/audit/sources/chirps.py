@@ -112,7 +112,12 @@ def chirps_months_needed(window: Sequence[date], cfg: Any) -> list[tuple[int, in
 
 
 def _write_csv(out_csv: str | Path, rows: list[dict[str, Any]]) -> None:
-    """Write sorted rows to the rainfall CSV atomically."""
+    """Write sorted rows to the rainfall CSV atomically.
+    
+    Only writes if rows is non-empty; otherwise does nothing.
+    """
+    if not rows:
+        return
     rows_sorted = sorted(rows, key=lambda r: (r["year"], r["month"]))
     buf = io.StringIO(newline="")
     writer = csv.DictWriter(
@@ -123,6 +128,51 @@ def _write_csv(out_csv: str | Path, rows: list[dict[str, Any]]) -> None:
     writer.writeheader()
     writer.writerows(rows_sorted)
     write_atomic(out_csv, buf.getvalue().encode("utf-8"))
+
+
+def _read_csv_months(csv_path: Path) -> set[tuple[int, int]] | None:
+    """Parse a CHIRPS CSV and return the set of (year, month) tuples.
+    
+    Returns None if the file is unreadable, malformed, or has no data rows.
+    Returns an empty set if the CSV is valid but has zero data rows (header-only).
+    """
+    try:
+        if not csv_path.is_file():
+            return None
+        with csv_path.open("r", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            months = set()
+            for row in reader:
+                y = int(row["year"])
+                m = int(row["month"])
+                months.add((y, m))
+            return months
+    except Exception:
+        return None
+
+
+def _write_meta_sidecar(csv_path: Path, beyond: list[tuple[int, int]]) -> None:
+    """Write a sidecar .meta.json alongside the CSV to record beyond-coverage months."""
+    meta_path = csv_path.with_suffix(".csv.meta.json")
+    meta = {"beyond": [{"year": ym[0], "month": ym[1]} for ym in beyond]}
+    write_atomic(meta_path, json.dumps(meta, indent=2).encode("utf-8"))
+
+
+def _read_meta_sidecar(csv_path: Path) -> list[tuple[int, int]] | None:
+    """Read the sidecar .meta.json and return beyond-coverage months as list of (year, month).
+    
+    Returns None if the sidecar is missing or unreadable.
+    """
+    meta_path = csv_path.with_suffix(".csv.meta.json")
+    try:
+        if not meta_path.is_file():
+            return None
+        with meta_path.open("r", encoding="utf-8") as f:
+            meta = json.load(f)
+        beyond = meta.get("beyond", [])
+        return [(int(item["year"]), int(item["month"])) for item in beyond]
+    except Exception:
+        return None
 
 
 # ===========================================================================
@@ -493,6 +543,7 @@ def _fetch_erddap(
                 retrieved_count += 1
 
     _write_csv(out_csv, rows)
+    _write_meta_sidecar(Path(out_csv), beyond)
 
     retrieved_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     details: dict[str, Any] = {
@@ -648,6 +699,7 @@ def _fetch_local(
                 "error": "%s: %s" % (type(exc).__name__, exc),
             })
     _write_csv(out_csv, rows)
+    _write_meta_sidecar(Path(out_csv), [])
     details: dict[str, Any] = {
         "method": "local",
         "local_dir": str(local_dir),
@@ -776,6 +828,7 @@ def _fetch_chc_tif(
             })
 
     _write_csv(out_csv, rows)
+    _write_meta_sidecar(Path(out_csv), [])
     details: dict[str, Any] = {
         "method": "chc_tif",
         "csv": str(out_csv),
@@ -882,16 +935,39 @@ def run_chirps(
                 "dir": None,
                 "details": {"reason": "chirps_enabled is false"},
             }
-        if paths.chirps_csv.is_file() and not overwrite:
-            return {
-                "status": "ok",
-                "error": None,
-                "n_items": 0,
-                "dir": str(paths.rainfall_dir),
-                "details": {"reused": True, "csv": str(paths.chirps_csv)},
-            }
 
         start, end = window
+        required_months = set(chirps_months_needed(window, cfg))
+
+        # Reuse existing CSV only if it's complete: has >=1 row and contains
+        # all required months minus those known to be beyond coverage.
+        if paths.chirps_csv.is_file() and not overwrite:
+            csv_months = _read_csv_months(paths.chirps_csv)
+            sidecar_beyond = _read_meta_sidecar(paths.chirps_csv)
+            
+            if csv_months is not None and sidecar_beyond is not None:
+                expected_months = required_months - set(sidecar_beyond)
+                if csv_months >= expected_months and len(csv_months) > 0:
+                    # CSV is complete — reuse it.
+                    rows_in_csv = sorted(csv_months)
+                    n_rows = len(rows_in_csv)
+                    first_month = "%04d-%02d" % rows_in_csv[0] if n_rows > 0 else None
+                    last_month = "%04d-%02d" % rows_in_csv[-1] if n_rows > 0 else None
+                    return {
+                        "status": "ok",
+                        "error": None,
+                        "n_items": n_rows,
+                        "dir": str(paths.rainfall_dir),
+                        "details": {
+                            "reused": True,
+                            "csv": str(paths.chirps_csv),
+                            "n_rows": n_rows,
+                            "first_month": first_month,
+                            "last_month": last_month,
+                        },
+                    }
+            # CSV or sidecar missing/incomplete — refetch below.
+
         raw_bbox = [
             float(v)
             for v in (
@@ -953,6 +1029,22 @@ def run_chirps(
             # ok: some rows retrieved, OR all requested months are beyond coverage
             status = "ok"
             error = None
+
+        # Build extra details for the caller (also present on the reuse path).
+        n_rows = len(rows)
+        sorted_rows = sorted(rows, key=lambda r: (r["year"], r["month"]))
+        first_month = (
+            "%04d-%02d" % (sorted_rows[0]["year"], sorted_rows[0]["month"])
+            if sorted_rows else None
+        )
+        last_month = (
+            "%04d-%02d" % (sorted_rows[-1]["year"], sorted_rows[-1]["month"])
+            if sorted_rows else None
+        )
+        details["n_rows"] = n_rows
+        details["first_month"] = first_month
+        details["last_month"] = last_month
+        details["reused"] = False
 
         return {
             "status": status,

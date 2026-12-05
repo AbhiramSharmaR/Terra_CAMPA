@@ -1142,6 +1142,22 @@ class IncrementalSourceTests(unittest.TestCase):
                     "dir": None,
                     "details": {},
                 }
+            # Create the actual output file/dir so staleness checks pass.
+            if name == "s2":
+                paths.s2_dir.mkdir(parents=True, exist_ok=True)
+                paths.s2_index.write_text("{}", encoding="utf-8")
+            elif name == "worldcover":
+                paths.worldcover_dir.mkdir(parents=True, exist_ok=True)
+                paths.worldcover_raster.write_text("fake raster", encoding="utf-8")
+            elif name == "hansen":
+                paths.hansen_dir.mkdir(parents=True, exist_ok=True)
+                paths.hansen_raster.write_text("fake raster", encoding="utf-8")
+            elif name == "chirps":
+                paths.rainfall_dir.mkdir(parents=True, exist_ok=True)
+                paths.chirps_csv.write_text("year,month,precip_mm,n_pixels,source\n", encoding="utf-8")
+            elif name == "s1":
+                paths.s1_dir.mkdir(parents=True, exist_ok=True)
+                paths.s1_index.write_text("{}", encoding="utf-8")
             return {
                 "status": "ok",
                 "error": None,

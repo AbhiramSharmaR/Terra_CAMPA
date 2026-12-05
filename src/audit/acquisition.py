@@ -100,6 +100,48 @@ def _source_skip(reason: str) -> dict[str, Any]:
     }
 
 
+# Sources that must have n_items > 0 to be considered genuinely complete.
+# All five produce items (scenes, tiles, rows), so this is the full set.
+_ITEM_PRODUCING_SOURCES = frozenset(SOURCE_ORDER)
+
+# Maps the internal short name to the PlotPaths attribute whose existence
+# confirms that the source's output is still on disk.
+_SOURCE_OUTPUT_ATTR: dict[str, str] = {
+    "s2": "s2_dir",
+    "worldcover": "worldcover_raster",
+    "hansen": "hansen_raster",
+    "chirps": "chirps_csv",
+    "s1": "s1_dir",
+}
+
+
+def _stale_reason(
+    name: str,
+    entry: dict[str, Any],
+    paths: PlotPaths,
+) -> str | None:
+    """Return a human-readable staleness reason, or None if the entry is reusable.
+
+    An entry is reusable only when ALL of:
+    - ``status == "ok"``
+    - ``n_items > 0`` (for sources that must produce items)
+    - the source output directory / file still exists on disk
+    """
+    if entry.get("status") != "ok":
+        return "status is %r" % entry.get("status")
+
+    if name in _ITEM_PRODUCING_SOURCES and int(entry.get("n_items") or 0) == 0:
+        return "stale manifest entry (n_items=0)"
+
+    attr = _SOURCE_OUTPUT_ATTR.get(name)
+    if attr is not None:
+        output_path = getattr(paths, attr, None)
+        if output_path is not None and not Path(output_path).exists():
+            return "files missing"
+
+    return None
+
+
 def _existing_source_status(paths: PlotPaths, source_key: str, cache_key: str) -> str | None:
     if not paths.manifest.is_file():
         return None
@@ -281,13 +323,18 @@ def prepare_plot(
             existing_manifest = None
     if existing_manifest is not None and existing_manifest.get("cache_key") == cache_key and not overwrite:
         prior_sources = existing_manifest.get("sources") or {}
-        # Only "ok" means a requested source does not need to run. "skipped"
-        # and "failed" requested sources must be re-run.
-        requested_ok = all(
-            (prior_sources.get(SOURCE_KEYS[name]) or {}).get("status") == "ok"
-            for name in selected
-        )
-        if requested_ok:
+        # Only "ok" with n_items > 0 and output still on disk means a requested
+        # source does not need to run. "skipped", "failed", n_items=0, or missing
+        # files must trigger a re-run.
+        stale_sources = []
+        for name in selected:
+            key = SOURCE_KEYS[name]
+            entry = prior_sources.get(key) or {}
+            reason = _stale_reason(name, entry, paths)
+            if reason is not None:
+                stale_sources.append((key, reason))
+        if not stale_sources:
+            # All selected sources are reusable.
             print("Audit cache is up to date: %s" % paths.cache_dir)
             return {
                 "status": "up_to_date",
@@ -334,12 +381,17 @@ def prepare_plot(
             source_actions[key] = "not requested"
             continue
         prior_entry = prior_sources.get(key) or {}
-        if prior_entry.get("status") == "ok" and not overwrite:
+        stale = _stale_reason(name, prior_entry, paths)
+        if stale is None and not overwrite:
+            # Reusable: status "ok", n_items > 0, output exists.
             source_results[key] = dict(prior_entry)
             source_results[key]["details"] = dict(prior_entry.get("details") or {})
             source_results[key]["details"]["reused_existing_status"] = True
             source_actions[key] = "reused"
             continue
+        # Must run: stale entry or overwrite requested.
+        if stale is not None:
+            print("  %s: ran (%s)" % (key, stale))
         try:
             result = _run_source(
                 name,
