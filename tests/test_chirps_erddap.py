@@ -901,11 +901,14 @@ class TestCacheReuse(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             paths = PlotPaths(Path(tmp), "chirps_plot", "f" * 64)
             # Pre-create a COMPLETE CSV with all required months.
-            # Window is Jan 2022 → study: (2022, 1); climatology: (2000, 1) .. (2020, 1).
+            # Window is Jan 2022 -> study: (2022, 1); climatology: (2000, 1) .. (2020, 1);
+            # Phase 2 also needs the 12 months before the window: (2021, 1) .. (2021, 12).
             paths.rainfall_dir.mkdir(parents=True, exist_ok=True)
             rows = []
             for y in range(2000, 2021):
                 rows.append(f"{y},1,100.0,1,erddap")
+            for m in range(1, 13):
+                rows.append(f"2021,{m},100.0,1,erddap")
             rows.append("2022,1,100.0,1,erddap")
             csv_content = "year,month,precip_mm,n_pixels,source\n" + "\n".join(rows) + "\n"
             paths.chirps_csv.write_text(csv_content, encoding="utf-8")

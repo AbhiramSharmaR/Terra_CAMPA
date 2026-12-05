@@ -1,8 +1,11 @@
-# GeoSpectra audit engine - Phase 1
+# GeoSpectra audit engine - Phase 1 and Phase 2
 
 Phase 1 turns a legal plot boundary and a plantation date into a cached,
-analysis-ready data stack. It does not compute time series, control statistics,
-detection, verdicts or PDFs; those are later phases.
+analysis-ready data stack. Phase 2 turns that cache into descriptive zonal time
+series, a baseline-matched control, seasonal composites, an annual summary with
+rainfall context, and a chart. Phase 2 does not compute confidence intervals,
+rainfall adjustment, persistence, breakpoints, classification, encroachment or
+verdicts; those remain later phases.
 
 The package is deliberately additive. It lives under `src/audit/`, reuses the
 proven helpers in `src/data/download_data.py`, and does not modify the existing
@@ -134,6 +137,116 @@ acquisition window, grid, acquisition fingerprint and `max_scenes`.
 The three ERDDAP-specific keys (`chirps_method`, `chirps_erddap_url`,
 `chirps_erddap_variable`) are **not** in the acquisition fingerprint and do not
 invalidate existing caches.
+
+## Phase 2 analysis
+
+Phase 2 reads an existing Phase 1 cache. `--out-root` is both the cache root
+and the analysis output root, so point it at the directory that already
+contains `<plot_id>/cache/<key16>/acquisition_manifest.json`.
+
+Plan without writes or network:
+
+```powershell
+& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.build_series `
+    --plot plots/_example/plot.json --out-root data/audit --dry-run
+```
+
+Build the analysis:
+
+```powershell
+& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.build_series `
+    --plot plots/_example/plot.json --out-root data/audit
+```
+
+Inspect it offline, verify every file hash and series scene reference:
+
+```powershell
+& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.inspect_analysis `
+    data/audit/example
+```
+
+Useful flags: `--config PATH` (JSON overrides), `--overwrite`, and
+`--exclude-plots-dir PATH` (boundaries of other plots to exclude from the
+control ring). A complete analysis manifest makes a later run print
+`Analysis is up to date` and write nothing. `--dry-run` writes nothing and
+makes no network requests.
+
+### Phase 2 output layout
+
+```text
+data/audit/<plot_id>/analysis/<analysis_key>/
+  baseline/baseline_features.tif      # ndvi_median, bsi_median, n_obs
+  baseline/baseline_summary.json
+  control/control_pixels.tif          # control_class codes 0..7
+  control/control.geojson
+  control/control_report.json
+  series/s2_series.csv
+  series/s1_series.csv                # omitted if Sentinel-1 is unavailable
+  series/annual_summary.csv
+  composites/season_<year>.tif        # ndvi, bsi, ndbi, n_obs
+  charts/trajectory.png               # descriptive four-panel chart
+  analysis_manifest.json              # written last; completion marker
+data/audit/<plot_id>/audit_result.json
+```
+
+`<analysis_key>` is the first 16 hex characters of
+`sha256(canonical_json({cache_key, analysis_fingerprint, phase: 2}))`. Analysis
+thresholds are outside the acquisition fingerprint, so they never invalidate
+the Phase 1 cache.
+
+### What Phase 2 does
+
+1. Compute per-pixel median NDVI, BSI and NDBI over the baseline seasons, with
+   `baseline_min_obs` as the per-pixel validity floor.
+2. Build the plot, control-ring and exclusion masks on the Phase 1 grid.
+   Water, built-up, other-plot and baseline-invalid ring pixels are excluded.
+3. Match plot pixels deterministically to their `control_k` nearest ring
+   candidates in standardised `(NDVI, BSI)` space (no randomness), and report
+   standardised mean differences before and after matching.
+4. Compute per-scene zonal NDVI/BSI/NDBI statistics for the plot and control,
+   including scenes outside the seasonal windows.
+5. Compute Sentinel-1 VH/VV means in linear gamma0, then convert to dB while
+   keeping orbit columns separate.
+6. Build per-season median-reflectance composites and derive indices from the
+   composite reflectance (not from averaged indices).
+7. Build the annual summary with descriptive CHIRPS rainfall context: the
+   season-window total and anomaly, plus the previous calendar-year monsoon.
+8. Render the four-panel chart in a child process so a hard Matplotlib/NumPy
+   crash becomes a `CHART_FAILED` warning instead of killing the run.
+9. Write the analysis manifest last and update `audit_result.json` with
+   baseline, control and trajectory sections.
+
+### Phase 2 configuration
+
+All Phase 2 keys are validated by `AuditConfig` and may be supplied through
+`--config`. Important groups:
+
+| Group | Keys |
+|---|---|
+| Control | `control_k`, `control_caliper_std`, `control_min_pixels`, `control_min_matched_plot_fraction`, `control_exclude_water`, `control_exclude_built_up`, `control_min_feature_sd` |
+| Baseline | `baseline_min_obs`, `baseline_min_scenes` |
+| Series | `series_min_valid_pixels` |
+| Matching quality | `smd_good`, `smd_acceptable` |
+| Rainfall context | `monsoon_months`, `chirps_climatology_start_year`, `chirps_climatology_end_year` |
+
+`analysis_fingerprint` also includes `control_inner_m`, `control_outer_m`,
+`seasonal_window`, `baseline_years`, `canopy_closure_year` and
+`min_plot_pixels`, so changing any of them selects a new analysis folder.
+
+### Phase 2 limitations
+
+* Outputs are descriptive. There are no confidence intervals, rainfall
+  adjustments, persistence tests, breakpoints, classifications, encroachment
+  metrics or verdicts.
+* The annual summary compares seasons to the mean baseline season; it is not a
+  formal difference-in-differences estimator.
+* The control is a baseline-matched ring sample, not a randomised counterfactual.
+* Rainfall is context only and never changes NDVI values.
+* If Matplotlib, NumPy or GDAL crashes inside a C call on a particular Windows
+  build, the chart is missing and a `CHART_FAILED` warning is recorded; the
+  rest of the analysis is unaffected. The inspector treats that as consistent.
+* Sentinel-2 at 10 m cannot resolve individual saplings. Early-year output is a
+  greening trajectory relative to baseline and control.
 
 ## Contracts
 

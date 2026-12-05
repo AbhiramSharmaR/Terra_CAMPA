@@ -93,15 +93,28 @@ def _month_range(start: date, end: date) -> list[tuple[int, int]]:
 
 
 def chirps_months_needed(window: Sequence[date], cfg: Any) -> list[tuple[int, int]]:
-    """Return study-window months plus the same calendar months in climatology.
+    """Return study-window months, the 12 prior months and climatology months.
 
-    The result is sorted and unique.  Climatology months are repeated for every
-    year in ``chirps_climatology_start_year..chirps_climatology_end_year``.
+    The result is sorted and unique.  The 12 months immediately before the
+    acquisition window start make the previous calendar-year monsoon available
+    for the Phase 2 ``rain_prev_monsoon_mm`` fields.  Climatology months are
+    repeated for every year in
+    ``chirps_climatology_start_year..chirps_climatology_end_year``.
     """
     start, end = window
     study = _month_range(start, end)
     month_numbers = sorted({month for _, month in study})
     needed = set(study)
+
+    # The 12 calendar months immediately before the window start.
+    prior_year, prior_month = int(start.year), int(start.month)
+    for _ in range(12):
+        prior_month -= 1
+        if prior_month < 1:
+            prior_month = 12
+            prior_year -= 1
+        needed.add((prior_year, prior_month))
+
     for year in range(
         int(cfg.chirps_climatology_start_year),
         int(cfg.chirps_climatology_end_year) + 1,

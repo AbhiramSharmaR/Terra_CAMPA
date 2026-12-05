@@ -273,6 +273,12 @@ year,month,precip_mm,n_pixels,source
 
 Rows are sorted by `(year, month)`. Written with `lineterminator="\n"`.
 
+Phase 2 additionally requests the 12 calendar months immediately before the
+acquisition-window start. They make the previous calendar-year monsoon
+available for `rain_prev_monsoon_mm` in the annual summary. A Phase 1 CSV that
+lacks those months is therefore considered incomplete and is refetched; the
+sidecar and within-coverage rules are unchanged.
+
 ### CHIRPS configuration keys (additive — not cache-breaking)
 
 The three ERDDAP-specific config keys are **outside** `_ACQUISITION_FIELDS` and
@@ -396,3 +402,274 @@ Example: [`examples/acquisition_manifest.example.json`](examples/acquisition_man
   reused.
 * Sources not requested are recorded as `status: "skipped"` with
   `details.reason = "not requested"`.
+
+# Phase 2 analysis contracts (additive)
+
+Phase 2 consumes a completed Phase 1 cache and writes descriptive (not
+inferential) time series, a baseline-matched control, seasonal composites, an
+annual summary with rainfall context, a chart, and an analysis manifest. It
+does not compute confidence intervals, rainfall adjustment, persistence,
+breakpoints, classification, encroachment or verdicts.
+
+## 2.11 Analysis fingerprint, key and output folder
+
+Phase 2 fields are outside the acquisition fingerprint, so changing them never
+invalidates a Phase 1 cache. They are inside `analysis_fingerprint` and
+therefore change the analysis folder.
+
+Fields in `analysis_fingerprint`:
+
+```
+control_k, control_caliper_std, control_min_pixels,
+control_min_matched_plot_fraction, control_exclude_water,
+control_exclude_built_up, control_min_feature_sd, baseline_min_obs,
+baseline_min_scenes, series_min_valid_pixels, smd_good, smd_acceptable,
+monsoon_months, control_inner_m, control_outer_m, seasonal_window,
+baseline_years, canopy_closure_year, min_plot_pixels
+```
+
+```
+analysis_key = sha256(canonical_json({
+  "cache_key": "<full phase-1 cache key>",
+  "analysis_fingerprint": "<sha256>",
+  "phase": 2
+}))[:16]
+```
+
+Outputs are written under:
+
+```
+data/audit/<plot_id>/analysis/<analysis_key>/
+```
+
+`data/audit/<plot_id>/audit_result.json` is rewritten in place.
+
+Code: `config.analysis_dict`, `config.analysis_fingerprint`,
+`config.analysis_key`.
+
+## 2.12 Baseline features
+
+`baseline/baseline_features.tif` is float32 on the Phase 1 grid with three
+bands whose descriptions are exactly:
+
+```
+ndvi_median, bsi_median, n_obs
+```
+
+Each pixel is the median over valid observations inside the baseline seasons.
+A pixel needs `baseline_min_obs` valid observations; otherwise all three values
+are NaN. The file uses `nodata = NaN`.
+
+`baseline/baseline_summary.json`:
+
+```json
+{
+  "seasons": [{"year": 2021, "start": "2021-01-01", "end": "2021-04-30"}],
+  "n_scenes": 2,
+  "ndvi_mean": 0.31,
+  "ndvi_p10": 0.30,
+  "ndvi_p50": 0.31,
+  "ndvi_p90": 0.32,
+  "bsi_mean": 0.12,
+  "ndbi_mean": -0.05,
+  "valid_plot_pixels": 400,
+  "reliability": "ok"
+}
+```
+
+`reliability` is `"unavailable"` with no scenes or no valid plot pixels,
+`"thin"` below `baseline_min_scenes`, and `"ok"` otherwise.
+
+Code: `baseline.build_baseline`, `baseline.read_baseline_features`.
+
+## 2.13 Control pixels and report
+
+Selection is deterministic: plot pixels are matched to their
+`control_k` nearest ring candidates in standardised `(NDVI, BSI)` space, with
+a caliper of `control_caliper_std` and a deterministic lowest-flat-index
+tie-break. No randomness is used. Water, built-up, other-plot and
+baseline-invalid ring pixels are excluded.
+
+`control/control_pixels.tif` is uint8 with description `control_class`:
+
+| Code | Meaning |
+|---|---|
+| 0 | outside / unused |
+| 1 | selected control |
+| 2 | candidate (not selected) |
+| 3 | water exclusion |
+| 4 | built-up exclusion |
+| 5 | other plot exclusion |
+| 6 | baseline-invalid exclusion |
+| 7 | plot |
+
+`control/control_report.json`:
+
+```json
+{
+  "plot_id": "example",
+  "method": "knn_baseline_matched",
+  "ring_inner_m": 500.0,
+  "ring_outer_m": 2000.0,
+  "k": 5,
+  "caliper_std": 1.0,
+  "n_ring_pixels": 0,
+  "exclusions": {
+    "water": 0,
+    "built_up": 0,
+    "other_plot": 0,
+    "invalid_baseline": 0
+  },
+  "n_candidates": 0,
+  "n_selected": 0,
+  "n_plot_pixels_valid": 0,
+  "matched_plot_fraction": 0.0,
+  "smd_before": {"ndvi": null, "bsi": null},
+  "smd_after": {"ndvi": null, "bsi": null},
+  "quality": "acceptable",
+  "warnings": []
+}
+```
+
+`quality` is one of `good`, `acceptable`, `poor`, `insufficient`.
+`control/control.geojson` is a WGS84 Feature (or an empty FeatureCollection)
+for visual reference only.
+
+Code: `control.select_control`, `control.match_candidates`.
+
+## 2.14 Sentinel-2 series (`series/s2_series.csv`)
+
+One row per written scene and region (`plot`, `control`), sorted by
+`(datetime_utc, scene_id, region)`. Columns are exactly
+`schemas.SERIES_COLUMNS` (contract 2.7). A scene with fewer than
+`series_min_valid_pixels` valid pixels keeps its row with empty optional
+statistics; `n_valid_pixels`, `n_region_pixels` and `valid_fraction` remain
+numeric. The validator therefore allows empty `ndvi_*`, `bsi_mean` and
+`ndbi_mean` but still requires other numeric columns to be finite.
+
+Series cover every written scene in the acquisition window, including scenes
+outside any seasonal window. Skipped scenes never appear.
+
+Code: `timeseries.build_s2_series`, `timeseries.write_s2_series`.
+
+## 2.15 Sentinel-1 series (`series/s1_series.csv`)
+
+One row per Sentinel-1 scene and region, sorted the same way. Columns:
+
+```
+plot_id, scene_id, datetime_utc, date, platform, orbit_state,
+relative_orbit, region, vh_mean_db, vh_p50_db, vv_mean_db, vv_p50_db,
+vhvv_mean_db, valid_fraction, n_valid_pixels, n_region_pixels
+```
+
+Mean power is computed in linear gamma0 and then converted with
+`10 * log10`; dB values are `NaN` when no valid pixels exist. Orbit columns
+prevent mixing geometries from different relative orbits. If the Sentinel-1
+source is not `ok`, the file is omitted and a warning is recorded.
+
+Code: `timeseries.build_s1_series`, `timeseries.write_s1_series`.
+
+## 2.16 Seasonal composites (`composites/season_<year>.tif`)
+
+One float32 GeoTIFF per baseline and audit season with bands whose
+descriptions are exactly `ndvi, bsi, ndbi, n_obs`. Each index is computed from
+the per-pixel median reflectance of valid scenes in that season, not by
+averaging indices. `nodata = NaN`; `n_obs` is the number of valid scenes per
+pixel. Seasons with no scenes are listed in the run warnings and produce no
+file.
+
+Code: `timeseries.build_composites`, `timeseries.median_composite_indices`.
+
+## 2.17 Annual summary (`series/annual_summary.csv`)
+
+One row per season and region (`plot`, `control`), sorted by
+`(season_start, region)`. Columns are exactly
+`schemas.ANNUAL_SUMMARY_COLUMNS`:
+
+```
+plot_id, season_year, season_start, season_end, is_baseline, complete,
+phase_mode, years_since_planting, region, ndvi_mean, ndvi_p10, ndvi_p50,
+ndvi_p90, bsi_mean, ndbi_mean, n_scenes_used, median_nobs,
+n_valid_pixels, n_region_pixels, rain_window_mm, rain_window_anom_pct,
+rain_prev_monsoon_mm, rain_prev_monsoon_anom_pct
+```
+
+Rainfall is descriptive context only; it is not used to adjust NDVI. A
+climatology value of exactly zero is treated as unavailable to avoid division
+by zero. `window_anom_pct` is `100 * (window_mm - climatology) / climatology`
+for the same calendar months over the climatology years. The previous monsoon
+sums `monsoon_months` in the calendar year before the season start.
+
+Code: `timeseries.build_annual_summary`,
+`timeseries.write_annual_summary`, `timeseries.rainfall_for_season`.
+
+## 2.18 Analysis manifest (`analysis_manifest.json`)
+
+Written LAST in an analysis folder and is the completion marker.
+
+```json
+{
+  "schema_version": "1.0",
+  "plot_id": "example",
+  "cache_key": "<full phase-1 cache key>",
+  "analysis_fingerprint": "<sha256>",
+  "analysis_key": "<16 hex>",
+  "code_commit": "unknown",
+  "code_dirty": null,
+  "config_hash": "<sha256>",
+  "generated_utc": "2026-01-01T00:00:00Z",
+  "counts": {
+    "scenes_used": {"sentinel2": 2, "sentinel1": 1},
+    "rows": {"s2_series": 4, "s1_series": 2, "annual_summary": 2}
+  },
+  "file_hashes": {"baseline/baseline_features.tif": "<sha256>"},
+  "sources_status": {"sentinel2": "ok", "worldcover": "ok", "sentinel1": "ok", "chirps": "ok", "hansen": "skipped"},
+  "warnings": []
+}
+```
+
+`file_hashes` covers every output file except the manifest itself, keyed by a
+forward-slash relative path. The inspector verifies every hash, the series
+sort order and every scene id against the Phase 1 index.
+
+Code: `build_series.run_analysis`, `build_series.verify_analysis_manifest`,
+`inspect_analysis.inspect_analysis`.
+
+## 2.19 Chart and failure isolation (`charts/trajectory.png`)
+
+Four descriptive panels: Sentinel-2 NDVI (with baseline-season context),
+plot-minus-control NDVI, one Sentinel-1 orbit's VH, and CHIRPS monthly
+rainfall. Matplotlib is imported lazily with the `Agg` backend. Rendering runs
+in a child process so a hard C-level crash in Matplotlib/NumPy/GDAL becomes a
+`CHART_FAILED: ...` warning instead of terminating the analysis. The file is
+written to a temporary sibling and `os.replace`d on success. A missing chart
+with a recorded `CHART_FAILED` warning is not an inconsistency.
+
+Code: `charts.render_trajectory_chart`, `charts.make_trajectory_chart`,
+`chart_worker`.
+
+## 2.20 Inspector
+
+```
+python -m src.audit.inspect_analysis data/audit/<plot_id>
+```
+
+Selects the newest analysis manifest by `generated_utc`, verifies all file
+hashes, checks series sort order and scene references, and prints baseline,
+control and annual tables. Exit codes: `0` consistent, `1` inconsistency, `2`
+no usable analysis. It never uses the network.
+
+## 2.21 Phase 2 failure policy and limitations
+
+* A missing or non-`ok` Sentinel-2 acquisition manifest is FATAL for Phase 2.
+* WorldCover, Sentinel-1 and CHIRPS degradation is non-fatal; affected outputs
+  are omitted or written with empty statistics and a warning is recorded.
+* A chart crash is isolated in a subprocess and recorded as a warning.
+* Analysis is recomputed when the manifest is absent, invalid, has a hash
+  mismatch, or `--overwrite` is passed. A complete manifest returns
+  `up_to_date` without rewriting files.
+* `--dry-run` reads JSON/CSV metadata only, prints the plan and writes nothing.
+* All writes are atomic (temporary sibling then `os.replace`). Row-block
+  processing keeps composite memory bounded.
+* No confidence intervals, rainfall adjustment, persistence, breakpoints,
+  classification, encroachment or verdicts are produced in Phase 2.

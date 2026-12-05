@@ -59,6 +59,33 @@ _ACQUISITION_FIELDS = (
     "hansen_base_url",
 )
 
+# Phase 2 analysis fields. They are deliberately outside the acquisition
+# fingerprint (they cannot change the bytes of the cached stack) but they do
+# change the analysis fingerprint and therefore the analysis output folder.
+_ANALYSIS_FIELDS = (
+    "control_k",
+    "control_caliper_std",
+    "control_min_pixels",
+    "control_min_matched_plot_fraction",
+    "control_exclude_water",
+    "control_exclude_built_up",
+    "control_min_feature_sd",
+    "baseline_min_obs",
+    "baseline_min_scenes",
+    "series_min_valid_pixels",
+    "smd_good",
+    "smd_acceptable",
+    "monsoon_months",
+    # Shared with acquisition, repeated here so a ring/window change also
+    # changes the analysis fingerprint.
+    "control_inner_m",
+    "control_outer_m",
+    "seasonal_window",
+    "baseline_years",
+    "canopy_closure_year",
+    "min_plot_pixels",
+)
+
 
 def _check_iso_date(value: Any, field_name: str) -> str:
     if not isinstance(value, str) or not _ISO_DATE_RE.match(value):
@@ -162,6 +189,21 @@ class AuditConfig:
     )
     max_workers: int = 4
     http_timeout_s: float = 60.0
+
+    # --- Phase 2 analysis-only fields (not in the acquisition fingerprint) ---
+    control_k: int = 5
+    control_caliper_std: float = 1.0
+    control_min_pixels: int = 100
+    control_min_matched_plot_fraction: float = 0.5
+    control_exclude_water: bool = True
+    control_exclude_built_up: bool = True
+    control_min_feature_sd: float = 0.03
+    baseline_min_obs: int = 2
+    baseline_min_scenes: int = 2
+    series_min_valid_pixels: int = 10
+    smd_good: float = 0.10
+    smd_acceptable: float = 0.25
+    monsoon_months: tuple[int, ...] = (6, 7, 8, 9, 10, 11)
 
     def __post_init__(self) -> None:
         if self.seasonal_window is None:
@@ -291,6 +333,64 @@ class AuditConfig:
             self, "http_timeout_s", _as_positive_float(self.http_timeout_s, "http_timeout_s")
         )
 
+        # --- Phase 2 analysis-only field validation ---
+        object.__setattr__(self, "control_k", _as_positive_int(self.control_k, "control_k"))
+        object.__setattr__(
+            self,
+            "control_caliper_std",
+            _as_positive_float(self.control_caliper_std, "control_caliper_std"),
+        )
+        object.__setattr__(
+            self,
+            "control_min_pixels",
+            _as_positive_int(self.control_min_pixels, "control_min_pixels"),
+        )
+        matched = _as_positive_float(
+            self.control_min_matched_plot_fraction,
+            "control_min_matched_plot_fraction",
+            allow_zero=True,
+        )
+        if matched > 1.0:
+            raise ConfigError("control_min_matched_plot_fraction must be between 0 and 1.")
+        object.__setattr__(self, "control_min_matched_plot_fraction", matched)
+        for field_name in ("control_exclude_water", "control_exclude_built_up"):
+            if not isinstance(getattr(self, field_name), bool):
+                raise ConfigError("%s must be a boolean." % field_name)
+        object.__setattr__(
+            self,
+            "control_min_feature_sd",
+            _as_positive_float(self.control_min_feature_sd, "control_min_feature_sd"),
+        )
+        object.__setattr__(
+            self, "baseline_min_obs", _as_positive_int(self.baseline_min_obs, "baseline_min_obs")
+        )
+        object.__setattr__(
+            self,
+            "baseline_min_scenes",
+            _as_positive_int(self.baseline_min_scenes, "baseline_min_scenes"),
+        )
+        object.__setattr__(
+            self,
+            "series_min_valid_pixels",
+            _as_positive_int(self.series_min_valid_pixels, "series_min_valid_pixels"),
+        )
+        good = _as_positive_float(self.smd_good, "smd_good", allow_zero=True)
+        acceptable = _as_positive_float(self.smd_acceptable, "smd_acceptable", allow_zero=True)
+        if good > acceptable:
+            raise ConfigError("smd_good must be <= smd_acceptable.")
+        object.__setattr__(self, "smd_good", good)
+        object.__setattr__(self, "smd_acceptable", acceptable)
+        if not isinstance(self.monsoon_months, (tuple, list)):
+            raise ConfigError("monsoon_months must be a list of month numbers.")
+        months = tuple(int(month) for month in self.monsoon_months)
+        if not months:
+            raise ConfigError("monsoon_months must not be empty.")
+        if any(month < 1 or month > 12 for month in months):
+            raise ConfigError("monsoon_months must contain month numbers 1..12.")
+        if len(set(months)) != len(months):
+            raise ConfigError("monsoon_months must not contain duplicates.")
+        object.__setattr__(self, "monsoon_months", months)
+
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-ready deep copy of the configuration."""
         payload = asdict(self)
@@ -301,6 +401,11 @@ class AuditConfig:
         """Return only the acquisition-relevant fields, JSON-ready."""
         full = self.to_dict()
         return {name: copy.deepcopy(full[name]) for name in _ACQUISITION_FIELDS}
+
+    def analysis_dict(self) -> dict[str, Any]:
+        """Return only the Phase 2 analysis-relevant fields, JSON-ready."""
+        full = self.to_dict()
+        return {name: copy.deepcopy(full[name]) for name in _ANALYSIS_FIELDS}
 
 
 def load_config(path: str | Path | None = None) -> AuditConfig:
@@ -336,3 +441,18 @@ def config_hash(cfg: AuditConfig) -> str:
 def acquisition_fingerprint(cfg: AuditConfig) -> str:
     """SHA-256 of only acquisition-relevant configuration fields."""
     return sha256_hex(canonical_json_bytes(cfg.acquisition_dict()))
+
+
+def analysis_fingerprint(cfg: AuditConfig) -> str:
+    """SHA-256 of only Phase 2 analysis-relevant configuration fields."""
+    return sha256_hex(canonical_json_bytes(cfg.analysis_dict()))
+
+
+def analysis_key(cache_key: str, cfg: AuditConfig) -> str:
+    """First 16 hex characters of the Phase 2 analysis output key."""
+    payload = {
+        "cache_key": str(cache_key),
+        "analysis_fingerprint": analysis_fingerprint(cfg),
+        "phase": 2,
+    }
+    return sha256_hex(canonical_json_bytes(payload))[:16]

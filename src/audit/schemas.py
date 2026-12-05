@@ -54,6 +54,54 @@ SERIES_COLUMNS = (
     "n_region_pixels",
 )
 
+# Phase 2 Sentinel-1 series (additive; one row per scene and region). Orbit
+# columns prevent mixing acquisitions from different geometries.
+S1_SERIES_COLUMNS = (
+    "plot_id",
+    "scene_id",
+    "datetime_utc",
+    "date",
+    "platform",
+    "orbit_state",
+    "relative_orbit",
+    "region",
+    "vh_mean_db",
+    "vh_p50_db",
+    "vv_mean_db",
+    "vv_p50_db",
+    "vhvv_mean_db",
+    "valid_fraction",
+    "n_valid_pixels",
+    "n_region_pixels",
+)
+
+# Phase 2 per-season summary (additive; one row per season and region).
+ANNUAL_SUMMARY_COLUMNS = (
+    "plot_id",
+    "season_year",
+    "season_start",
+    "season_end",
+    "is_baseline",
+    "complete",
+    "phase_mode",
+    "years_since_planting",
+    "region",
+    "ndvi_mean",
+    "ndvi_p10",
+    "ndvi_p50",
+    "ndvi_p90",
+    "bsi_mean",
+    "ndbi_mean",
+    "n_scenes_used",
+    "median_nobs",
+    "n_valid_pixels",
+    "n_region_pixels",
+    "rain_window_mm",
+    "rain_window_anom_pct",
+    "rain_prev_monsoon_mm",
+    "rain_prev_monsoon_anom_pct",
+)
+
 BOUNDARY_REPORT_KEYS = (
     "plot_id",
     "source_format",
@@ -686,6 +734,17 @@ def validate_series_rows(rows: Iterable[Mapping[str, Any]] | str) -> list[str]:
         "n_valid_pixels",
         "n_region_pixels",
     )
+    # Phase 2: a scene with fewer than series_min_valid_pixels valid pixels
+    # keeps its row but leaves the statistics empty. This is backward
+    # compatible: non-empty values are still required to be finite numbers.
+    optional_statistics = (
+        "ndvi_mean",
+        "ndvi_p10",
+        "ndvi_p50",
+        "ndvi_p90",
+        "bsi_mean",
+        "ndbi_mean",
+    )
     for index, row in enumerate(data, start=1):
         missing = [col for col in SERIES_COLUMNS if col not in row]
         if missing:
@@ -696,6 +755,10 @@ def validate_series_rows(rows: Iterable[Mapping[str, Any]] | str) -> list[str]:
             problems.append("Series row %d region must be 'plot' or 'control'." % index)
         for column in numeric_columns:
             value = row.get(column)
+            if column in optional_statistics and (
+                value is None or (isinstance(value, str) and not value.strip())
+            ):
+                continue
             try:
                 number = float(value)
             except (TypeError, ValueError):
