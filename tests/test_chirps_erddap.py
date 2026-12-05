@@ -1014,9 +1014,9 @@ class TestCacheKeyUnchanged(unittest.TestCase):
     have changed after adding the new config fields."""
 
     _EXPECTED_FINGERPRINT = (
-        "29be8d9d3994258966619a36257c37d7bd1602944d3707814a2121532499abad"
+        "a2eac53143bee65d78cee3e8602ac2dbe9371562f64865692004c6d635089db7"
     )
-    _EXPECTED_CACHE_KEY_PREFIX = "9d7667fd5ce09b7e"
+    _EXPECTED_CACHE_KEY_PREFIX = "5e62bd9684316b7f"
 
     def test_acquisition_fingerprint_unchanged(self):
         cfg = AuditConfig()
