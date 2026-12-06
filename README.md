@@ -443,3 +443,38 @@ classification accuracy would depend on a separate downstream model and data.
 - TerraMind paper: "TerraMind: Large-Scale Generative Multimodality for Earth
   Observation" (IBM-ESA).
 - Rasterio documentation for GeoTIFF reading.
+
+
+---
+
+## CHIRPS Rainfall Sources
+
+The audit engine fetches monthly CHIRPS v2 rainfall from NOAA ERDDAP. It
+tries multiple hosts and datasets in order:
+
+1. `coastwatch.pfeg.noaa.gov/erddap` — `chirps20GlobalMonthlyP05` (monthly)
+2. `coastwatch.pfeg.noaa.gov/erddap` — `chirps20GlobalDailyP05` (daily →
+   summed to monthly totals)
+3. `upwell.pfeg.noaa.gov/erddap` — `chirps20GlobalMonthlyP05`
+4. `upwell.pfeg.noaa.gov/erddap` — `chirps20GlobalDailyP05`
+
+The first complete candidate wins. If none is complete, the adapter uses the
+candidate with the most valid needed months.
+
+**Daily-to-monthly aggregation caveat**: when a daily dataset is used, the
+adapter sums all mm/day values within each calendar month. A month is accepted
+only when every day is present and valid. Gaps at or before the last valid
+month are errors; months after the last valid month are reported as
+unavailable, not as failures.
+
+**No dataset mixing**: all rows in the rainfall CSV come from a single
+selected dataset. The adapter never mixes monthly and daily values, and a
+failed or worse refetch does not replace an existing valid CSV.
+
+**Coverage metadata caveat**: `.das` time coverage end dates cannot be trusted
+as proof that valid observations exist. The adapter validates actual fetched
+values before accepting them.
+
+**CHIRPS v2 production ends after December 2026.** CHIRPS v3 is not
+integrated. Months after the last valid observation are omitted from the CSV,
+counted as unavailable tail months, and warned; they are not source failures.

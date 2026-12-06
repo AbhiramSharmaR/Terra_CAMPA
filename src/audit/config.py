@@ -227,6 +227,14 @@ class AuditConfig:
         "https://coastwatch.pfeg.noaa.gov/erddap/griddap/chirps20GlobalMonthlyP05"
     )
     chirps_erddap_variable: str = "precip"
+    # Additive Fix 4: multi-host/dataset CHIRPS configuration.
+    # These fields are NOT in the acquisition fingerprint — they don't change
+    # the bytes of the cached data stack.
+    chirps_erddap_hosts: tuple[str, ...] = (
+        "https://coastwatch.pfeg.noaa.gov/erddap",
+        "https://upwell.pfeg.noaa.gov/erddap",
+    )
+    chirps_erddap_datasets: tuple[dict, ...] = None  # type: ignore[assignment]
     hansen_enabled: bool = True
     hansen_version: str = "GFC-2025-v1.13"
     hansen_base_url: str = (
@@ -423,6 +431,33 @@ class AuditConfig:
             raise ConfigError("chirps_erddap_url must be a non-empty string.")
         if not isinstance(self.chirps_erddap_variable, str) or not self.chirps_erddap_variable:
             raise ConfigError("chirps_erddap_variable must be a non-empty string.")
+        # Fix 4: validate new multi-host/dataset config fields.
+        if self.chirps_erddap_datasets is None:
+            object.__setattr__(
+                self,
+                "chirps_erddap_datasets",
+                (
+                    {"id": "chirps20GlobalMonthlyP05", "kind": "monthly", "variable": "precip"},
+                    {"id": "chirps20GlobalDailyP05", "kind": "daily", "variable": "precip"},
+                ),
+            )
+        if not isinstance(self.chirps_erddap_hosts, (tuple, list)) or not self.chirps_erddap_hosts:
+            raise ConfigError("chirps_erddap_hosts must be a non-empty list.")
+        hosts = tuple(str(h) for h in self.chirps_erddap_hosts)
+        if any(not h for h in hosts):
+            raise ConfigError("chirps_erddap_hosts must contain non-empty strings.")
+        object.__setattr__(self, "chirps_erddap_hosts", hosts)
+        if not isinstance(self.chirps_erddap_datasets, (tuple, list)) or not self.chirps_erddap_datasets:
+            raise ConfigError("chirps_erddap_datasets must be a non-empty list.")
+        datasets = tuple(dict(d) for d in self.chirps_erddap_datasets)
+        for ds in datasets:
+            if not isinstance(ds.get("id"), str) or not ds["id"]:
+                raise ConfigError("chirps_erddap_datasets entries must have a non-empty 'id'.")
+            if ds.get("kind") not in ("monthly", "daily"):
+                raise ConfigError(
+                    "chirps_erddap_datasets[%s].kind must be 'monthly' or 'daily'." % ds.get("id")
+                )
+        object.__setattr__(self, "chirps_erddap_datasets", datasets)
         start_year = _as_positive_int(self.chirps_climatology_start_year, "chirps_climatology_start_year")
         end_year = _as_positive_int(self.chirps_climatology_end_year, "chirps_climatology_end_year")
         if start_year > end_year:

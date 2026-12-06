@@ -41,11 +41,31 @@ _SCENARIO_PARAMS: dict[str, list[dict]] = {
 
 _QUICK_PARAMS: dict[str, list[dict]] = {
     "null": [{}],
-    "greening": [{"delta_final": 0.05}, {"delta_final": 0.12}],
+    "greening": [{"delta_final": 0.08}],
     "step_loss": [{"m": 0.20, "f": 0.5, "bsi_rise": 0.08}],
-    "encroach_patch": [{"k": 5}],
+    "encroach_patch": [{"k": 10}],
     "transient_dip": [{"n_transient": 2}],
     "greening_then_loss": [{"delta_final": 0.08, "m": 0.20}],
+}
+
+# Canonical scenario order and the representative parameter set used for the
+# first "one of each type" round of a balanced plan.
+_SCENARIO_ORDER: tuple[str, ...] = (
+    "null",
+    "greening",
+    "step_loss",
+    "encroach_patch",
+    "transient_dip",
+    "greening_then_loss",
+)
+
+_PRIMARY_PARAMS: dict[str, dict] = {
+    "null": {},
+    "greening": {"delta_final": 0.08},
+    "step_loss": {"m": 0.20, "f": 0.5, "bsi_rise": 0.08},
+    "encroach_patch": {"k": 10},
+    "transient_dip": {"n_transient": 2},
+    "greening_then_loss": {"delta_final": 0.08, "m": 0.20},
 }
 
 _SUITE_ID_BYTES = 8
@@ -55,6 +75,109 @@ def _suite_id() -> str:
     import hashlib
     import uuid
     return hashlib.sha256(uuid.uuid4().bytes).hexdigest()[:16]
+
+
+def _primary_params(scenario_name: str, combos: Sequence[dict]) -> dict:
+    """Return the canonical first-round parameter set for a scenario type."""
+    target = _PRIMARY_PARAMS.get(scenario_name)
+    if target is not None:
+        for params in combos:
+            if params == target:
+                return params
+    return combos[0]
+
+
+def _build_plan(
+    param_grid: Mapping[str, Sequence[dict]],
+    scenario_names: Sequence[str],
+    reps: int,
+    max_runs: int | None = None,
+) -> list[tuple[str, dict, int]]:
+    """Build a type-balanced plan.
+
+    The first ``len(scenario_names)`` picks contain exactly one run of each
+    scenario type (in canonical order, using the primary magnitude).  Remaining
+    magnitudes follow, and rep 0 is exhausted before rep 1.
+    """
+    ordered = [name for name in _SCENARIO_ORDER if name in scenario_names]
+    ordered += [name for name in scenario_names if name not in _SCENARIO_ORDER]
+
+    primaries: list[tuple[str, dict]] = []
+    remaining: list[tuple[str, dict]] = []
+    for name in ordered:
+        combos = list(param_grid[name])
+        primary = _primary_params(name, combos)
+        primaries.append((name, primary))
+        for params in combos:
+            if params is not primary:
+                remaining.append((name, params))
+
+    plan: list[tuple[str, dict, int]] = []
+    for rep in range(int(reps)):
+        for name, params in primaries:
+            plan.append((name, params, rep))
+        for name, params in remaining:
+            plan.append((name, params, rep))
+    if max_runs is not None:
+        plan = plan[: int(max_runs)]
+    return plan
+
+
+def _count_post_season_years(
+    source_plot_json: str | Path,
+    source_cache_dir: str | Path,
+) -> int:
+    """Count distinct calendar years with usable S2 scenes after planting.
+
+    Used by ``--quick`` to skip ``greening_then_loss`` when the source cache
+    does not contain at least three post-planting seasons.
+    """
+    try:
+        plot = PlotInput.from_file(source_plot_json)
+        index = read_json(Path(source_cache_dir) / "s2" / "index.json")
+        start = plot.plantation_start_date.isoformat()
+        years = {
+            str(scene.get("datetime_utc", ""))[:4]
+            for scene in (index.get("scenes") or [])
+            if not scene.get("skipped")
+            and scene.get("file")
+            and str(scene.get("datetime_utc", ""))[:10] > start
+        }
+        return len(years)
+    except Exception:
+        return 0
+
+
+def _safe_rmtree(
+    injected_dir: str | Path,
+    out_root: str | Path,
+    source_cache_dir: str | Path,
+) -> None:
+    """Delete an injected plot directory only when the path is provably safe.
+
+    Refuses (raises ValueError) unless the resolved target:
+
+    * is strictly inside *out_root*;
+    * has a basename beginning with ``inj-``;
+    * is neither equal to, inside, nor an ancestor of the source cache.
+    """
+    target = Path(injected_dir).resolve()
+    root = Path(out_root).resolve()
+    source = Path(source_cache_dir).resolve()
+
+    if not target.name.startswith("inj-"):
+        raise ValueError(
+            "Refusing to delete %s: directory name does not start with 'inj-'" % target
+        )
+    if target == root or root not in target.parents:
+        raise ValueError(
+            "Refusing to delete %s: not strictly inside out-root %s" % (target, root)
+        )
+    if target == source or source in target.parents or target in source.parents:
+        raise ValueError(
+            "Refusing to delete %s: overlaps source cache %s" % (target, source)
+        )
+    shutil.rmtree(target)
 
 
 def _wilson_90(successes: int, n: int) -> tuple[float, float]:
@@ -150,10 +273,8 @@ def _run_one(
         # Did CI exclude zero?
         inference = audit_result.get("inference") or {}
         seasons = inference.get("seasons") or []
-        complete_post = [
-            s for s in seasons
-            if isinstance(s, Mapping) and s.get("complete") and not s.get("is_baseline", False)
-        ]
+        from ..verdict import _complete_post_seasons as _cps
+        complete_post = _cps(audit_result)
         if complete_post:
             last = complete_post[-1]
             ci_low = last.get("ci_low")
@@ -203,7 +324,7 @@ def _run_one(
         result["runtime_s"] = round(time.monotonic() - t0, 2)
     finally:
         if not keep and injected_dir and Path(injected_dir).is_dir():
-            shutil.rmtree(injected_dir, ignore_errors=True)
+            _safe_rmtree(injected_dir, out_root, source_cache_dir)
     return result
 
 
@@ -345,10 +466,24 @@ def _write_report(
         "- All detection thresholds are **uncalibrated starting values**.",
         "- Confidence intervals are Wilson 90% score intervals.",
         "",
+        "## Expected-Verdict Mapping",
+        "",
+        "| scenario | condition | expected verdict |",
+        "|---|---|---|",
+        "| null | any | needs_field_verification |",
+        "| transient_dip | any | needs_field_verification |",
+        "| greening | delta_final >= 0.08 | on_track |",
+        "| greening | delta_final < 0.08 | (sensitivity; no guarantee) |",
+        "| step_loss | m >= 0.20 | likely_non_compliant |",
+        "| step_loss | m < 0.20 | (sensitivity; no guarantee) |",
+        "| encroach_patch | k >= 5 | likely_non_compliant |",
+        "| encroach_patch | k < 5 | (sensitivity; no guarantee) |",
+        "| greening_then_loss | any | likely_non_compliant |",
+        "",
         "## Detection Curves",
         "",
     ]
-    for scenario_name, param_curves in detection_curves.items():
+    for scenario_name, param_curves in sorted(detection_curves.items()):
         lines.append("### %s" % scenario_name)
         lines.append("")
         lines.append("| parameters | n | detected | rate | 90% CI |")
@@ -365,7 +500,7 @@ def _write_report(
     lines += [
         "## Verdict Confusion Matrix",
         "",
-        "(expected verdict vs actual verdict)",
+        "(expected verdict vs actual verdict; errored runs excluded)",
         "",
     ]
     states = confusion_matrix.get("states", [])
@@ -374,7 +509,9 @@ def _write_report(
         lines.append("| expected \\ actual | " + " | ".join(states) + " |")
         lines.append("|" + "---|" * (len(states) + 1))
         for expected in states:
-            row_vals = " | ".join(str(matrix.get(expected, {}).get(actual, 0)) for actual in states)
+            row_vals = " | ".join(
+                str(matrix.get(expected, {}).get(actual, 0)) for actual in states
+            )
             lines.append("| %s | %s |" % (expected, row_vals))
     lines.append("")
 
@@ -402,6 +539,27 @@ def _write_report(
         "",
         fa["note"],
         "",
+    ]
+
+    # Error section — only present when errors > 0
+    errored_rows = [r for r in rows if r.get("error")]
+    if errored_rows:
+        lines += [
+            "## Errored Runs",
+            "",
+            "| scenario | parameters | rep | seed | error |",
+            "|---|---|---|---|---|",
+        ]
+        for r in errored_rows:
+            err_msg = str(r.get("error") or "").replace("|", "/").replace("\n", " ")[:200]
+            lines.append(
+                "| %s | %s | %s | %s | %s |"
+                % (r.get("scenario", ""), r.get("parameters", ""),
+                   r.get("rep", ""), r.get("seed", ""), err_msg)
+            )
+        lines.append("")
+
+    lines += [
         "---",
         "Generated by GeoSpectra Phase 5A injection validation harness.",
     ]
@@ -497,18 +655,25 @@ def run_suite(
     source_plot = PlotInput.from_file(source_plot_json)
     param_grid = _QUICK_PARAMS if quick else _SCENARIO_PARAMS
 
-    # Build plan
-    plan: list[tuple[str, dict, int]] = []
+    # Build a type-balanced plan: one run of each scenario type first, then
+    # remaining magnitudes, with rep 0 before rep 1.
     all_scenario_names = list(param_grid.keys())
     if scenarios:
         all_scenario_names = [s for s in all_scenario_names if s in scenarios]
-    for scenario_name in all_scenario_names:
-        for params in param_grid[scenario_name]:
-            for rep in range(reps):
-                plan.append((scenario_name, params, rep))
 
-    if max_runs is not None:
-        plan = plan[:int(max_runs)]
+    skipped_scenarios: list[str] = []
+    if quick and "greening_then_loss" in all_scenario_names:
+        n_post_years = _count_post_season_years(source_plot_json, source_cache_dir)
+        if n_post_years < 3:
+            all_scenario_names.remove("greening_then_loss")
+            skipped_scenarios.append("greening_then_loss")
+            print(
+                "Quick mode: skipping greening_then_loss - source cache has only "
+                "%d complete post-planting season(s); at least 3 are required."
+                % n_post_years
+            )
+
+    plan = _build_plan(param_grid, all_scenario_names, reps, max_runs=max_runs)
 
     # Estimate disk usage
     cache_size_mb = 0
@@ -535,6 +700,7 @@ def run_suite(
             "status": "dry_run",
             "planned_runs": len(plan),
             "plan": [{"scenario": s, "params": p, "rep": r} for s, p, r in plan],
+            "skipped_scenarios": skipped_scenarios,
         }
 
     # Create suite output dir
@@ -603,6 +769,7 @@ def run_suite(
         "detection_curves": detection_curves,
         "confusion_matrix": confusion,
         "false_alarms": false_alarms,
+        "skipped_scenarios": skipped_scenarios,
     }
     if chart_warning:
         result["chart_warning"] = chart_warning

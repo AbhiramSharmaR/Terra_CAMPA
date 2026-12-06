@@ -49,6 +49,7 @@ from src.audit.sources.chirps import (  # noqa: E402
     _nearest_cell,
     _parse_das_coverage_end,
     _parse_erddap_csv,
+    _parse_erddap_csv_monthly,
     _snap_centre,
     fetch_chirps_monthly,
     run_chirps,

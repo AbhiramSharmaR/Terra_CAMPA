@@ -1,0 +1,1321 @@
+{
+  "baseline": {
+    "bsi_mean": 0.1253897391812643,
+    "class_mix": null,
+    "n_scenes": 41,
+    "ndbi_mean": 0.0854587056238961,
+    "ndvi_mean": 0.22265149517916144,
+    "ndvi_p10": 0.09793850407004356,
+    "ndvi_p50": 0.19201820343732834,
+    "ndvi_p90": 0.4136156678199769,
+    "reliability": "ok",
+    "seasons": [
+      {
+        "end": "2019-04-30",
+        "start": "2019-01-01",
+        "year": 2019
+      },
+      {
+        "end": "2020-04-30",
+        "start": "2020-01-01",
+        "year": 2020
+      }
+    ],
+    "valid_plot_pixels": 400
+  },
+  "boundary": {
+    "area_discrepancy_pct": -0.11696423571091463,
+    "area_geodesic_vs_utm_diff_pct": 0.11710120276160288,
+    "area_ha": 3.9953214305715634,
+    "area_ha_utm": 4.000000000020955,
+    "area_pixels_10m": 400.0000000020955,
+    "bbox_lonlat": [
+      77.59907005290387,
+      12.849087530441562,
+      77.60092995366274,
+      12.850912467592925
+    ],
+    "bbox_utm": [
+      782103.7805896994,
+      1421872.6256752878,
+      782303.7805897015,
+      1422072.625675288
+    ],
+    "boundary_sha256": "05c912e067299a78217f3b7ffabf7cf5bed8088ab55a25ff243280e20ff56d2a",
+    "centroid_lonlat": [
+      77.59999999979706,
+      12.849999999432812
+    ],
+    "geometry_was_invalid": false,
+    "hash_spec": "SHA-256 over UTF-8 compact JSON (sorted keys, no whitespace, ensure_ascii) of shapely.normalize(repaired_geometry_wgs84) with every coordinate rounded to 7 decimal degrees. Normalisation removes vertex-start and ring-orientation effects; 7 decimals makes the hash invariant to sub-1e-7 degree noise while a 1e-5 degree shift changes it.",
+    "n_input_features": 1,
+    "n_parts": 1,
+    "perimeter_m": 799.5320061103437,
+    "pixel_statistics_supported": true,
+    "plot_id": "example_long",
+    "repairs_applied": [],
+    "reported_area_ha": 4.0,
+    "small_plot_flag": false,
+    "small_plot_threshold_pixels": 20,
+    "source_crs": "EPSG:4326",
+    "source_format": "geojson",
+    "source_sha256": "558451c180f2104bab16fc2d47f1221a38c9f18b92be6b102c391ab6f5fd922e",
+    "utm_epsg": 32643,
+    "warnings": []
+  },
+  "control": {
+    "caliper_std": 1.0,
+    "exclusions": {
+      "built_up": 59670,
+      "invalid_baseline": 444,
+      "other_plot": 0,
+      "water": 1338
+    },
+    "k": 5,
+    "matched_plot_fraction": 1.0,
+    "method": "knn_baseline_matched",
+    "n_candidates": 68426,
+    "n_plot_pixels_valid": 400,
+    "n_ring_pixels": 129614,
+    "n_selected": 1876,
+    "quality": "good",
+    "ring_inner_m": 500.0,
+    "ring_outer_m": 2000.0,
+    "smd_after": {
+      "bsi": 0.005913930047388693,
+      "ndvi": -0.03650761689306268
+    },
+    "smd_before": {
+      "bsi": 0.0735857388235768,
+      "ndvi": -0.8427763004866385
+    },
+    "warnings": []
+  },
+  "data": {
+    "acquisition_manifest_ref": "cache/00599ed00281d4e6/acquisition_manifest.json",
+    "cache_key": "00599ed00281d4e6d640594988b236b7c388a2e4a0fcc2ab2d11d6f542e2d66a",
+    "scene_ids": [
+      "S2A_MSIL2A_20190104T051211_R019_T43PGQ_20201007T223838",
+      "S2B_MSIL2A_20190109T051209_R019_T43PGQ_20201008T000902",
+      "S2A_MSIL2A_20190114T051151_R019_T43PGQ_20201008T012358",
+      "S2B_MSIL2A_20190119T051129_R019_T43PGQ_20201008T025359",
+      "S2A_MSIL2A_20190124T051111_R019_T43PGQ_20201008T040921",
+      "S2A_MSIL2A_20190203T051021_R019_T43PGQ_20201007T133419",
+      "S2B_MSIL2A_20190208T050959_R019_T43PGQ_20201007T150627",
+      "S2A_MSIL2A_20190213T050921_R019_T43PGQ_20201007T162011",
+      "S2B_MSIL2A_20190218T050849_R019_T43PGQ_20201007T180919",
+      "S2A_MSIL2A_20190223T050811_R019_T43PGQ_20201007T194342",
+      "S2B_MSIL2A_20190228T050739_R019_T43PGQ_20201007T213740",
+      "S2A_MSIL2A_20190305T050701_R019_T43PGQ_20201030T153323",
+      "S2B_MSIL2A_20190310T050649_R019_T43PGQ_20201007T051513",
+      "S2A_MSIL2A_20190315T050651_R019_T43PGQ_20201007T065107",
+      "S2B_MSIL2A_20190320T050649_R019_T43PGQ_20201007T084110",
+      "S2A_MSIL2A_20190325T050651_R019_T43PGQ_20201007T102322",
+      "S2B_MSIL2A_20190330T050659_R019_T43PGQ_20201007T122704",
+      "S2A_MSIL2A_20190404T050941_R019_T43PGQ_20201006T215929",
+      "S2B_MSIL2A_20190409T050659_R019_T43PGQ_20201007T000745",
+      "S2A_MSIL2A_20190414T050701_R019_T43PGQ_20201007T015343",
+      "S2B_MSIL2A_20190419T050659_R019_T43PGQ_20201007T040341",
+      "S2A_MSIL2A_20190424T050701_R019_T43PGQ_20201105T164736",
+      "S2A_MSIL2A_20190514T050701_R019_T43PGQ_20201106T003355",
+      "S2B_MSIL2A_20190519T050659_R019_T43PGQ_20201006T161101",
+      "S2A_MSIL2A_20190524T050701_R019_T43PGQ_20201006T174055",
+      "S2A_MSIL2A_20190921T050651_R019_T43PGQ_20201004T153500",
+      "S2B_MSIL2A_20191105T050959_R019_T43PGQ_20201003T132335",
+      "S2A_MSIL2A_20191110T051031_R019_T43PGQ_20201003T145852",
+      "S2A_MSIL2A_20191210T051211_R019_T43PGQ_20201003T030037",
+      "S2A_MSIL2A_20191230T051221_R019_T43PGQ_20201003T110909",
+      "S2B_MSIL2A_20200104T051209_R019_T43PGQ_20201002T225204",
+      "S2A_MSIL2A_20200109T051201_R019_T43PGQ_20201029T161233",
+      "S2B_MSIL2A_20200114T051149_R019_T43PGQ_20201002T183520",
+      "S2A_MSIL2A_20200119T051121_R019_T43PGQ_20201002T203539",
+      "S2B_MSIL2A_20200124T051109_R019_T43PGQ_20201002T090101",
+      "S2A_MSIL2A_20200129T051041_R019_T43PGQ_20201002T141527",
+      "S2B_MSIL2A_20200203T051019_R019_T43PGQ_20200930T162051",
+      "S2A_MSIL2A_20200208T050951_R019_T43PGQ_20201001T081452",
+      "S2B_MSIL2A_20200213T050919_R019_T43PGQ_20201001T215628",
+      "S2A_MSIL2A_20200218T050851_R019_T43PGQ_20200929T182934",
+      "S2B_MSIL2A_20200304T050709_R019_T43PGQ_20200928T132427",
+      "S2B_MSIL2A_20200314T050649_R019_T43PGQ_20201010T022011",
+      "S2A_MSIL2A_20200319T050651_R019_T43PGQ_20201012T182554",
+      "S2B_MSIL2A_20200324T050649_R019_T43PGQ_20201018T223647",
+      "S2A_MSIL2A_20200329T050651_R019_T43PGQ_20201020T215644",
+      "S2B_MSIL2A_20200403T050649_R019_T43PGQ_20200924T205425",
+      "S2A_MSIL2A_20200408T050651_R019_T43PGQ_20200925T113444",
+      "S2B_MSIL2A_20200413T050649_R019_T43PGQ_20200923T090549",
+      "S2A_MSIL2A_20200418T050651_R019_T43PGQ_20200923T235707",
+      "S2A_MSIL2A_20200528T050701_R019_T43PGQ_20200911T060131",
+      "S2B_MSIL2A_20200712T050659_R019_T43PGQ_20200912T224911",
+      "S2A_MSIL2A_20201005T050701_R019_T43PGQ_20201007T162948",
+      "S2B_MSIL2A_20201030T050939_R019_T43PGQ_20201102T003757",
+      "S2A_MSIL2A_20201104T051011_R019_T43PGQ_20201106T163807",
+      "S2B_MSIL2A_20201109T051029_R019_T43PGQ_20201110T225531",
+      "S2A_MSIL2A_20201214T051221_R019_T43PGQ_20201220T095656",
+      "S2A_MSIL2A_20201224T051221_R019_T43PGQ_20201224T235044",
+      "S2B_MSIL2A_20201229T051219_R019_T43PGQ_20201229T132326",
+      "S2A_MSIL2A_20210103T051221_R019_T43PGQ_20210103T171248",
+      "S2B_MSIL2A_20210118T051149_R019_T43PGQ_20210125T103159",
+      "S2A_MSIL2A_20210123T051121_R019_T43PGQ_20210131T195702",
+      "S2B_MSIL2A_20210128T051049_R019_T43PGQ_20210201T111521",
+      "S2A_MSIL2A_20210202T051031_R019_T43PGQ_20210202T213753",
+      "S2B_MSIL2A_20210207T050959_R019_T43PGQ_20210207T144926",
+      "S2A_MSIL2A_20210212T050931_R019_T43PGQ_20210213T002458",
+      "S2B_MSIL2A_20210217T050849_R019_T43PGQ_20210219T031337",
+      "S2A_MSIL2A_20210222T050821_R019_T43PGQ_20210224T034354",
+      "S2B_MSIL2A_20210227T050749_R019_T43PGQ_20210227T163924",
+      "S2A_MSIL2A_20210304T050711_R019_T43PGQ_20210304T200918",
+      "S2B_MSIL2A_20210309T050649_R019_T43PGQ_20210309T172245",
+      "S2A_MSIL2A_20210314T050651_R019_T43PGQ_20210314T180206",
+      "S2B_MSIL2A_20210319T050649_R019_T43PGQ_20210319T185553",
+      "S2A_MSIL2A_20210403T050651_R019_T43PGQ_20210404T064802",
+      "S2B_MSIL2A_20210418T050649_R019_T43PGQ_20210419T103117",
+      "S2B_MSIL2A_20210428T050649_R019_T43PGQ_20210428T184253",
+      "S2A_MSIL2A_20210503T050651_R019_T43PGQ_20210504T020942",
+      "S2B_MSIL2A_20210518T050649_R019_T43PGQ_20210520T101734",
+      "S2B_MSIL2A_20210528T050659_R019_T43PGQ_20210528T215657",
+      "S2A_MSIL2A_20210602T050651_R019_T43PGQ_20210602T232743",
+      "S2B_MSIL2A_20210607T050659_R019_T43PGQ_20210610T035340",
+      "S2A_MSIL2A_20211219T051231_R019_T43PGQ_20211219T135035",
+      "S2B_MSIL2A_20211224T051219_R019_T43PGQ_20211224T210106",
+      "S2A_MSIL2A_20211229T051231_R019_T43PGQ_20211230T073931",
+      "S2B_MSIL2A_20220103T051209_R019_T43PGQ_20220103T211915",
+      "S2B_MSIL2A_20220113T051149_R019_T43PGQ_20220113T162830",
+      "S2A_MSIL2A_20220118T051141_R019_T43PGQ_20220118T195301",
+      "S2B_MSIL2A_20220123T051109_R019_T43PGQ_20220123T225338",
+      "S2B_MSIL2A_20220202T051019_R019_T43PGQ_20220217T122841",
+      "S2B_MSIL2A_20220212T050919_R019_T43PGQ_20220222T035419",
+      "S2A_MSIL2A_20220217T050901_R019_T43PGQ_20220224T104147",
+      "S2B_MSIL2A_20220222T050819_R019_T43PGQ_20220228T114052",
+      "S2A_MSIL2A_20220227T050751_R019_T43PGQ_20220302T161554",
+      "S2B_MSIL2A_20220304T050709_R019_T43PGQ_20240524T123103",
+      "S2A_MSIL2A_20220309T050701_R019_T43PGQ_20240525T022455",
+      "S2B_MSIL2A_20220314T050649_R019_T43PGQ_20240525T150546",
+      "S2A_MSIL2A_20220319T050701_R019_T43PGQ_20240530T011115",
+      "S2A_MSIL2A_20220329T050701_R019_T43PGQ_20240526T222708",
+      "S2B_MSIL2A_20220403T050649_R019_T43PGQ_20220403T183536",
+      "S2A_MSIL2A_20220408T050651_R019_T43PGQ_20240524T030604",
+      "S2A_MSIL2A_20220418T050701_R019_T43PGQ_20240609T032617",
+      "S2A_MSIL2A_20220428T050701_R019_T43PGQ_20240608T192144",
+      "S2B_MSIL2A_20220503T050649_R019_T43PGQ_20220503T192649",
+      "S2A_MSIL2A_20220528T050701_R019_T43PGQ_20240629T045243",
+      "S2A_MSIL2A_20220816T050711_R019_T43PGQ_20240720T180754",
+      "S2A_MSIL2A_20220905T050711_R019_T43PGQ_20220905T142813",
+      "S2A_MSIL2A_20220925T050701_R019_T43PGQ_20220925T185926",
+      "S2A_MSIL2A_20221025T050901_R019_T43PGQ_20240724T102838",
+      "S2B_MSIL2A_20221129T051149_R019_T43PGQ_20221130T143821",
+      "S2B_MSIL2A_20221219T051229_R019_T43PGQ_20221219T215349",
+      "S2A_MSIL2A_20221224T051221_R019_T43PGQ_20221225T054656",
+      "S2B_MSIL2A_20221229T051219_R019_T43PGQ_20221230T092731",
+      "S2A_MSIL2A_20230103T051221_R019_T43PGQ_20240807T084203",
+      "S2B_MSIL2A_20230108T051209_R019_T43PGQ_20240809T215834",
+      "S2B_MSIL2A_20230118T051139_R019_T43PGQ_20240811T071937",
+      "S2B_MSIL2A_20230128T051049_R019_T43PGQ_20230130T000353",
+      "S2B_MSIL2A_20230207T050959_R019_T43PGQ_20240812T155347",
+      "S2A_MSIL2A_20230212T050931_R019_T43PGQ_20240814T081354",
+      "S2B_MSIL2A_20230217T050859_R019_T43PGQ_20230217T213108",
+      "S2A_MSIL2A_20230222T050821_R019_T43PGQ_20230224T020556",
+      "S2A_MSIL2A_20230304T050711_R019_T43PGQ_20240819T062628",
+      "S2A_MSIL2A_20230314T050651_R019_T43PGQ_20240820T165549",
+      "S2B_MSIL2A_20230319T050659_R019_T43PGQ_20240824T195202",
+      "S2A_MSIL2A_20230403T050651_R019_T43PGQ_20240826T223215",
+      "S2B_MSIL2A_20230408T050659_R019_T43PGQ_20241011T212033",
+      "S2A_MSIL2A_20230413T050651_R019_T43PGQ_20230413T123931",
+      "S2B_MSIL2A_20230418T050659_R019_T43PGQ_20240905T094026",
+      "S2A_MSIL2A_20230423T050651_R019_T43PGQ_20230424T231821",
+      "S2B_MSIL2A_20230518T050659_R019_T43PGQ_20230518T163713",
+      "S2A_MSIL2A_20230523T050651_R019_T43PGQ_20230523T124229",
+      "S2B_MSIL2A_20230528T050659_R019_T43PGQ_20240907T232902",
+      "S2B_MSIL2A_20230816T050659_R019_T43PGQ_20241020T023700",
+      "S2B_MSIL2A_20231005T050649_R019_T43PGQ_20241102T034241",
+      "S2A_MSIL2A_20231010T050721_R019_T43PGQ_20231010T112027",
+      "S2A_MSIL2A_20231020T050831_R019_T43PGQ_20241106T203411",
+      "S2B_MSIL2A_20231025T050859_R019_T43PGQ_20241102T215233",
+      "S2A_MSIL2A_20231119T051111_R019_T43PGQ_20241028T200150",
+      "S2A_MSIL2A_20231219T051221_R019_T43PGQ_20231220T120753",
+      "S2B_MSIL2A_20231224T051229_R019_T43PGQ_20231224T091848",
+      "S2A_MSIL2A_20240118T051131_R019_T43PGQ_20240118T091436",
+      "S2B_MSIL2A_20240123T051119_R019_T43PGQ_20240123T092303",
+      "S2A_MSIL2A_20240207T051001_R019_T43PGQ_20240207T101743",
+      "S2B_MSIL2A_20240212T050939_R019_T43PGQ_20240212T092405",
+      "S2A_MSIL2A_20240217T050901_R019_T43PGQ_20240217T102815",
+      "S2B_MSIL2A_20240222T050829_R019_T43PGQ_20240222T101916",
+      "S2A_MSIL2A_20240227T050751_R019_T43PGQ_20240227T102109",
+      "S2B_MSIL2A_20240303T050719_R019_T43PGQ_20240303T091802",
+      "S2A_MSIL2A_20240308T050651_R019_T43PGQ_20240308T101807",
+      "S2B_MSIL2A_20240313T050649_R019_T43PGQ_20240313T171334",
+      "S2A_MSIL2A_20240318T050651_R019_T43PGQ_20240318T101913",
+      "S2B_MSIL2A_20240323T050649_R019_T43PGQ_20240323T095105",
+      "S2A_MSIL2A_20240328T050651_R019_T43PGQ_20240330T042438",
+      "S2B_MSIL2A_20240402T050649_R019_T43PGQ_20240402T103221",
+      "S2A_MSIL2A_20240407T050651_R019_T43PGQ_20240407T101517",
+      "S2B_MSIL2A_20240412T050649_R019_T43PGQ_20240412T091706",
+      "S2B_MSIL2A_20240422T050649_R019_T43PGQ_20240422T100358",
+      "S2A_MSIL2A_20240427T050651_R019_T43PGQ_20240427T112210",
+      "S2B_MSIL2A_20240502T050649_R019_T43PGQ_20240502T091239",
+      "S2B_MSIL2A_20240601T050649_R019_T43PGQ_20240601T091146",
+      "S2B_MSIL2A_20241029T050839_R019_T43PGQ_20241029T073358",
+      "S2A_MSIL2A_20241103T050951_R019_T43PGQ_20241103T095656",
+      "S2B_MSIL2A_20241108T050929_R019_T43PGQ_20241108T073629",
+      "S2B_MSIL2A_20241208T051119_R019_T43PGQ_20241208T075639",
+      "S2B_MSIL2A_20250107T051119_R019_T43PGQ_20250107T080132",
+      "S2A_MSIL2A_20250112T051151_R019_T43PGQ_20250112T082206",
+      "S2B_MSIL2A_20250127T051009_R019_T43PGQ_20250127T075517",
+      "S2C_MSIL2A_20250201T051101_R019_T43PGQ_20250201T095810",
+      "S2B_MSIL2A_20250206T050909_R019_T43PGQ_20250206T071445",
+      "S2C_MSIL2A_20250211T051001_R019_T43PGQ_20250211T102211",
+      "S2B_MSIL2A_20250216T050809_R019_T43PGQ_20250216T073441",
+      "S2C_MSIL2A_20250221T050851_R019_T43PGQ_20250221T120413",
+      "S2B_MSIL2A_20250226T050659_R019_T43PGQ_20250226T071341",
+      "S2B_MSIL2A_20250308T050659_R019_T43PGQ_20250308T072151",
+      "S2C_MSIL2A_20250313T050711_R019_T43PGQ_20250313T102208",
+      "S2A_MSIL2A_20250315T051241_R019_T43PGQ_20250315T113317",
+      "S2B_MSIL2A_20250318T050659_R019_T43PGQ_20250318T080831",
+      "S2C_MSIL2A_20250323T050711_R019_T43PGQ_20250323T100117",
+      "S2B_MSIL2A_20250328T050659_R019_T43PGQ_20250328T075231",
+      "S2A_MSIL2A_20250404T051241_R019_T43PGQ_20250404T114311",
+      "S2B_MSIL2A_20250407T050649_R019_T43PGQ_20250407T074451",
+      "S2C_MSIL2A_20250412T050711_R019_T43PGQ_20250412T102015",
+      "S2B_MSIL2A_20250417T050659_R019_T43PGQ_20250417T074435",
+      "S2C_MSIL2A_20250422T050711_R019_T43PGQ_20250422T102513",
+      "S2A_MSIL2A_20250424T051241_R019_T43PGQ_20250424T102418"
+    ],
+    "sources_status": {
+      "chirps": "failed",
+      "hansen": "ok",
+      "sentinel1": "ok",
+      "sentinel2": "ok",
+      "worldcover": "ok"
+    }
+  },
+  "encroachment": {
+    "available": true,
+    "calibration": {
+      "attempts": 7506,
+      "available": true,
+      "method": "spatial_translation_randomisation",
+      "n_accepted": 200,
+      "n_requested": 200,
+      "notes": [
+        "Pseudo-plots are translated real-plot footprints; they measure the detector's tendency to flag unchanged control land.",
+        "Calibration uses the same thresholds but a separate seeded generator, so it cannot change Phase 3 outputs."
+      ],
+      "observed_changed_pixels": 0,
+      "observed_evaluated_pixels": 400,
+      "observed_fraction": 0.0,
+      "observed_percentile_in_placebo": 16.0,
+      "placebo_area_ha_robust": {
+        "mad": 0.060000000000000005,
+        "max": 0.49,
+        "mean": 0.10735,
+        "median": 0.07,
+        "min": 0.0,
+        "n": 200,
+        "p05": 0.0,
+        "p95": 0.36,
+        "sd": 0.11262280845781028
+      },
+      "placebo_fraction_robust": {
+        "mad": 0.015000000000000001,
+        "max": 0.1225,
+        "mean": 0.0268375,
+        "median": 0.0175,
+        "min": 0.0,
+        "n": 200,
+        "p05": 0.0,
+        "p95": 0.09,
+        "sd": 0.02815570211445257
+      },
+      "reason": null,
+      "seed": 20300105
+    },
+    "change_area_ha": 0.0,
+    "change_pixels": 0,
+    "class_area_ha": {
+      "bare_or_cleared": 0.0,
+      "built_up_like": 0.0,
+      "vegetation_loss_other": 0.0
+    },
+    "class_pixels": {
+      "bare_or_cleared": 0,
+      "built_up_like": 0,
+      "vegetation_loss_other": 0
+    },
+    "classes": [
+      "none",
+      "built_up_like",
+      "bare_or_cleared",
+      "vegetation_loss_other"
+    ],
+    "config": {
+      "change_bsi_rise": 0.05,
+      "change_builtup_ndvi_drop": 0.08,
+      "change_min_baseline_obs": 2,
+      "change_min_consecutive": 3,
+      "change_min_patch_px": 4,
+      "change_ndbi_rise": 0.05,
+      "change_ndvi_drop": 0.1,
+      "change_pseudo_n": 200,
+      "change_recovery_consecutive": 3,
+      "change_sigma_floor": 0.02,
+      "change_z_min": 2.0,
+      "s1_support_vv_db": 1.0
+    },
+    "files": {
+      "change_class": "changes/change_class.tif",
+      "change_first_date": "changes/change_first_date.tif",
+      "changes_geojson": "changes/changes.geojson",
+      "changes_summary": "changes/changes_summary.json",
+      "persists": "changes/persists.tif"
+    },
+    "hansen": {
+      "available": true,
+      "reason": null,
+      "total_loss_area_ha": 0.0,
+      "total_loss_pixels_after_planting": 0
+    },
+    "method": "control_adjusted_pixel_change",
+    "notes": [
+      "All Phase 4 thresholds are uncalibrated starting values.",
+      "Reported polygons are restricted to the plot mask.",
+      "Classes are mutually exclusive and assigned in the order built-up-like, bare-or-cleared, vegetation-loss-other.",
+      "A change persists unless a recovery run of the configured length clears it."
+    ],
+    "summary": {
+      "available": true,
+      "calibration": {
+        "attempts": 7506,
+        "available": true,
+        "method": "spatial_translation_randomisation",
+        "n_accepted": 200,
+        "n_requested": 200,
+        "notes": [
+          "Pseudo-plots are translated real-plot footprints; they measure the detector's tendency to flag unchanged control land.",
+          "Calibration uses the same thresholds but a separate seeded generator, so it cannot change Phase 3 outputs."
+        ],
+        "observed_changed_pixels": 0,
+        "observed_evaluated_pixels": 400,
+        "observed_fraction": 0.0,
+        "observed_percentile_in_placebo": 16.0,
+        "placebo_area_ha_robust": {
+          "mad": 0.060000000000000005,
+          "max": 0.49,
+          "mean": 0.10735,
+          "median": 0.07,
+          "min": 0.0,
+          "n": 200,
+          "p05": 0.0,
+          "p95": 0.36,
+          "sd": 0.11262280845781028
+        },
+        "placebo_fraction_robust": {
+          "mad": 0.015000000000000001,
+          "max": 0.1225,
+          "mean": 0.0268375,
+          "median": 0.0175,
+          "min": 0.0,
+          "n": 200,
+          "p05": 0.0,
+          "p95": 0.09,
+          "sd": 0.02815570211445257
+        },
+        "reason": null,
+        "seed": 20300105
+      },
+      "class_codes": {
+        "bare_or_cleared": 2,
+        "built_up_like": 1,
+        "none": 0,
+        "vegetation_loss_other": 3
+      },
+      "classes": [
+        "none",
+        "built_up_like",
+        "bare_or_cleared",
+        "vegetation_loss_other"
+      ],
+      "cleaning": {
+        "connectivity": 8,
+        "min_patch_px": 4,
+        "n_polygons": 0
+      },
+      "config": {
+        "change_bsi_rise": 0.05,
+        "change_builtup_ndvi_drop": 0.08,
+        "change_min_baseline_obs": 2,
+        "change_min_consecutive": 3,
+        "change_min_patch_px": 4,
+        "change_ndbi_rise": 0.05,
+        "change_ndvi_drop": 0.1,
+        "change_pseudo_n": 200,
+        "change_recovery_consecutive": 3,
+        "change_sigma_floor": 0.02,
+        "change_z_min": 2.0,
+        "s1_support_vv_db": 1.0
+      },
+      "hansen": {
+        "available": true,
+        "reason": null,
+        "total_loss_area_ha": 0.0,
+        "total_loss_pixels_after_planting": 0
+      },
+      "method": "control_adjusted_pixel_change",
+      "notes": [
+        "All Phase 4 thresholds are uncalibrated starting values.",
+        "Reported polygons are restricted to the plot mask.",
+        "Classes are mutually exclusive and assigned in the order built-up-like, bare-or-cleared, vegetation-loss-other.",
+        "A change persists unless a recovery run of the configured length clears it."
+      ],
+      "persistence": {
+        "min_consecutive": 3,
+        "recovery_consecutive": 3
+      },
+      "reason": null,
+      "s1": {
+        "available": true,
+        "baseline_years": [
+          2019,
+          2020
+        ],
+        "reason": null,
+        "seasons": [
+          2021,
+          2022,
+          2023,
+          2024,
+          2025
+        ]
+      },
+      "seasons": [
+        {
+          "changed_fraction": 2.1350194382562355,
+          "class_area_ha": {
+            "bare_or_cleared": 0.01,
+            "built_up_like": 0.01,
+            "vegetation_loss_other": 0.0
+          },
+          "class_pixels": {
+            "bare_or_cleared": 1,
+            "built_up_like": 1,
+            "vegetation_loss_other": 0
+          },
+          "control_center_ndvi": 0.1031336635351181,
+          "control_scale_ndvi": 0.09505556648522615,
+          "date": "2021-01-01",
+          "n_changed_pixels": 146631,
+          "n_evaluated_pixels": 68679,
+          "year": 2021
+        },
+        {
+          "changed_fraction": 2.143666637607881,
+          "class_area_ha": {
+            "bare_or_cleared": 0.0,
+            "built_up_like": 0.01,
+            "vegetation_loss_other": 0.02
+          },
+          "class_pixels": {
+            "bare_or_cleared": 0,
+            "built_up_like": 1,
+            "vegetation_loss_other": 2
+          },
+          "control_center_ndvi": 0.07724275439977646,
+          "control_scale_ndvi": 0.10724599900245665,
+          "date": "2022-01-01",
+          "n_changed_pixels": 147540,
+          "n_evaluated_pixels": 68826,
+          "year": 2022
+        },
+        {
+          "changed_fraction": 2.1560166216255485,
+          "class_area_ha": {
+            "bare_or_cleared": 0.0,
+            "built_up_like": 0.01,
+            "vegetation_loss_other": 0.01
+          },
+          "class_pixels": {
+            "bare_or_cleared": 0,
+            "built_up_like": 1,
+            "vegetation_loss_other": 1
+          },
+          "control_center_ndvi": 0.08458776772022247,
+          "control_scale_ndvi": 0.11898714817464351,
+          "date": "2023-01-01",
+          "n_changed_pixels": 148390,
+          "n_evaluated_pixels": 68826,
+          "year": 2023
+        },
+        {
+          "changed_fraction": 2.2026241608787887,
+          "class_area_ha": {
+            "bare_or_cleared": 0.01,
+            "built_up_like": 0.05,
+            "vegetation_loss_other": 0.03
+          },
+          "class_pixels": {
+            "bare_or_cleared": 1,
+            "built_up_like": 5,
+            "vegetation_loss_other": 3
+          },
+          "control_center_ndvi": 0.0028845518827438354,
+          "control_scale_ndvi": 0.08415663717985153,
+          "date": "2024-01-01",
+          "n_changed_pixels": 151589,
+          "n_evaluated_pixels": 68822,
+          "year": 2024
+        },
+        {
+          "changed_fraction": 2.180091063817407,
+          "class_area_ha": {
+            "bare_or_cleared": 0.0,
+            "built_up_like": 0.0,
+            "vegetation_loss_other": 0.01
+          },
+          "class_pixels": {
+            "bare_or_cleared": 0,
+            "built_up_like": 0,
+            "vegetation_loss_other": 1
+          },
+          "control_center_ndvi": 0.05844413489103317,
+          "control_scale_ndvi": 0.12511075876951216,
+          "date": "2025-01-01",
+          "n_changed_pixels": 149866,
+          "n_evaluated_pixels": 68743,
+          "year": 2025
+        }
+      ],
+      "totals": {
+        "change_area_ha": 0.0,
+        "change_pixels": 0,
+        "class_area_ha": {
+          "bare_or_cleared": 0.0,
+          "built_up_like": 0.0,
+          "vegetation_loss_other": 0.0
+        },
+        "class_pixels": {
+          "bare_or_cleared": 0,
+          "built_up_like": 0,
+          "vegetation_loss_other": 0
+        }
+      },
+      "warnings": []
+    },
+    "warnings": []
+  },
+  "inference": {
+    "block_size_px": 5,
+    "ci_level": 0.9,
+    "method": "seasonal_composite_did_spatial_block_bootstrap",
+    "metric": "ndvi",
+    "n_boot": 2000,
+    "placebo": {
+      "attempts": 6961,
+      "available": true,
+      "baseline_caliper_std": 1.0,
+      "inside_fraction_min": 0.95,
+      "method": "spatial_translation_randomisation",
+      "n_accepted": 200,
+      "n_tight": 10,
+      "reason": null,
+      "seasons": {
+        "2021": {
+          "available": true,
+          "n_used": 200,
+          "observed_percentile_in_placebo": 20.5,
+          "p_two_sided": 0.9104477611940298,
+          "reason": null,
+          "robust": {
+            "mad": 0.02921519657151355,
+            "max": 0.1261038900304539,
+            "mean": 0.02324696356012179,
+            "median": 0.028615479837777957,
+            "min": -0.18047790299785835,
+            "n": 200,
+            "p05": -0.103852045117502,
+            "p95": 0.09665750263575561,
+            "sd": 0.05633008703845555
+          },
+          "sd": 0.05633008703845555
+        },
+        "2022": {
+          "available": true,
+          "n_used": 200,
+          "observed_percentile_in_placebo": 25.0,
+          "p_two_sided": 0.7761194029850746,
+          "reason": null,
+          "robust": {
+            "mad": 0.04279266999851769,
+            "max": 0.3044448711754522,
+            "mean": 0.020734187076925047,
+            "median": 0.015056693185232208,
+            "min": -0.2390732629359241,
+            "n": 200,
+            "p05": -0.11934810915296935,
+            "p95": 0.15709757270774669,
+            "sd": 0.08822977634330642
+          },
+          "sd": 0.08822977634330642
+        },
+        "2023": {
+          "available": true,
+          "n_used": 200,
+          "observed_percentile_in_placebo": 36.5,
+          "p_two_sided": 0.845771144278607,
+          "reason": null,
+          "robust": {
+            "mad": 0.04065595718352863,
+            "max": 0.4557688883976941,
+            "mean": 0.029900525900451808,
+            "median": 0.009591662631315619,
+            "min": -0.18023359375937775,
+            "n": 200,
+            "p05": -0.10982926919253916,
+            "p95": 0.3110411301927475,
+            "sd": 0.1158349680586601
+          },
+          "sd": 0.1158349680586601
+        },
+        "2024": {
+          "available": true,
+          "n_used": 200,
+          "observed_percentile_in_placebo": 82.0,
+          "p_two_sided": 0.8656716417910447,
+          "reason": null,
+          "robust": {
+            "mad": 0.019601513141557766,
+            "max": 0.06061883181095917,
+            "mean": -0.023224032767782832,
+            "median": -0.017503039325764847,
+            "min": -0.12059416450805953,
+            "n": 200,
+            "p05": -0.08780785467612083,
+            "p95": 0.020940513065208537,
+            "sd": 0.03250571085542211
+          },
+          "sd": 0.03250571085542211
+        },
+        "2025": {
+          "available": true,
+          "n_used": 200,
+          "observed_percentile_in_placebo": 76.0,
+          "p_two_sided": 0.5174129353233831,
+          "reason": null,
+          "robust": {
+            "mad": 0.030809833605588085,
+            "max": 0.10195194250386233,
+            "mean": -0.019444569623144604,
+            "median": 0.014254629993876205,
+            "min": -0.40495202618033943,
+            "n": 200,
+            "p05": -0.2598990119567301,
+            "p95": 0.07321003381110551,
+            "sd": 0.098820544658933
+          },
+          "sd": 0.098820544658933
+        }
+      },
+      "tight_calipers": {
+        "bsi_abs": 0.03,
+        "ndvi_abs": 0.05
+      }
+    },
+    "pretrend": {
+      "available": true,
+      "ci_high": 0.04961216844219041,
+      "ci_low": -0.008636295105442044,
+      "control_change": 0.03170737624168396,
+      "did": 0.017591670155525208,
+      "first_season_year": 2019,
+      "last_season_year": 2020,
+      "n_baseline_seasons": 2,
+      "n_control_blocks": 1258,
+      "n_plot_blocks": 20,
+      "p_boot_gt0": 0.8415,
+      "plot_change": 0.04929904639720917,
+      "se": 0.017733564562890422,
+      "violation": false
+    },
+    "rainfall_adjustment": "none: control differencing; confounding flags only",
+    "seasons": [
+      {
+        "bsi_ci_high": 0.010098797915847097,
+        "bsi_ci_low": -0.01481812452034103,
+        "bsi_did": -0.0018834402079467016,
+        "ci_high": 0.020629329628120092,
+        "ci_low": -0.03400901020059185,
+        "control_change": 0.10845586590105429,
+        "did": -0.008578037709088465,
+        "mde_80": 0.046962165629014084,
+        "n_control_blocks": 1257,
+        "n_control_pixels": 1868,
+        "n_plot_blocks": 20,
+        "n_plot_pixels": 400,
+        "p_boot_gt0": 0.2985,
+        "phase_mode": "greening_trajectory",
+        "placebo_n_used": 200,
+        "placebo_p": 0.9104477611940298,
+        "plot_change": 0.09987782819196582,
+        "plot_id": "example_long",
+        "rain": {
+          "anomaly_diff_vs_baseline_pp": 32.62902927599327,
+          "baseline_anomaly_pct": -0.22486937937404125,
+          "baseline_year": 2020,
+          "confounded": false,
+          "metric": "prev_monsoon",
+          "season_anomaly_pct": 32.40415989661923
+        },
+        "rain_anom_diff_pp": 32.62902927599327,
+        "rain_confounded": false,
+        "se": 0.016772202010362173,
+        "season_year": 2021,
+        "years_since_planting": 0.665298
+      },
+      {
+        "bsi_ci_high": 0.008181022986670505,
+        "bsi_ci_low": -0.014212873248174678,
+        "bsi_did": -0.002212829696381608,
+        "ci_high": 0.016655146214062486,
+        "ci_low": -0.03826487193708409,
+        "control_change": 0.08521480831660892,
+        "did": -0.012094580143397704,
+        "mde_80": 0.047320078108028546,
+        "n_control_blocks": 1258,
+        "n_control_pixels": 1876,
+        "n_plot_blocks": 20,
+        "n_plot_pixels": 400,
+        "p_boot_gt0": 0.228,
+        "phase_mode": "greening_trajectory",
+        "placebo_n_used": 200,
+        "placebo_p": 0.7761194029850746,
+        "plot_change": 0.07312022817321122,
+        "plot_id": "example_long",
+        "rain": {
+          "anomaly_diff_vs_baseline_pp": 53.027078677395096,
+          "baseline_anomaly_pct": -0.22486937937404125,
+          "baseline_year": 2020,
+          "confounded": true,
+          "metric": "prev_monsoon",
+          "season_anomaly_pct": 52.802209298021054
+        },
+        "rain_anom_diff_pp": 53.027078677395096,
+        "rain_confounded": true,
+        "se": 0.016900027895724482,
+        "season_year": 2022,
+        "years_since_planting": 1.664613
+      },
+      {
+        "bsi_ci_high": 0.02740576306963147,
+        "bsi_ci_low": -0.0001387971965567692,
+        "bsi_did": 0.014251592853697943,
+        "ci_high": 0.020919197194675675,
+        "ci_low": -0.04027470279384561,
+        "control_change": 0.09559862096153542,
+        "did": -0.01076409678265794,
+        "mde_80": 0.05273444851018008,
+        "n_control_blocks": 1258,
+        "n_control_pixels": 1876,
+        "n_plot_blocks": 20,
+        "n_plot_pixels": 400,
+        "p_boot_gt0": 0.26,
+        "phase_mode": "greening_trajectory",
+        "placebo_n_used": 200,
+        "placebo_p": 0.845771144278607,
+        "plot_change": 0.08483452417887748,
+        "plot_id": "example_long",
+        "rain": {
+          "anomaly_diff_vs_baseline_pp": 23.292357467579315,
+          "baseline_anomaly_pct": -0.22486937937404125,
+          "baseline_year": 2020,
+          "confounded": false,
+          "metric": "prev_monsoon",
+          "season_anomaly_pct": 23.067488088205273
+        },
+        "rain_anom_diff_pp": 23.292357467579315,
+        "rain_confounded": false,
+        "se": 0.0188337316107786,
+        "season_year": 2023,
+        "years_since_planting": 2.663929
+      },
+      {
+        "bsi_ci_high": 0.006120438400319296,
+        "bsi_ci_low": -0.009533042652347794,
+        "bsi_did": -0.0018318320653178187,
+        "ci_high": 0.026792078051157586,
+        "ci_low": -0.014413051613284444,
+        "control_change": 0.011771113371104001,
+        "did": 0.00523452303223312,
+        "mde_80": 0.03488269636967998,
+        "n_control_blocks": 1258,
+        "n_control_pixels": 1875,
+        "n_plot_blocks": 20,
+        "n_plot_pixels": 400,
+        "p_boot_gt0": 0.679,
+        "phase_mode": "greening_trajectory",
+        "placebo_n_used": 200,
+        "placebo_p": 0.8656716417910447,
+        "plot_change": 0.01700563640333712,
+        "plot_id": "example_long",
+        "rain": {
+          "anomaly_diff_vs_baseline_pp": null,
+          "baseline_anomaly_pct": null,
+          "baseline_year": 2020,
+          "confounded": null,
+          "metric": null,
+          "season_anomaly_pct": null
+        },
+        "rain_anom_diff_pp": null,
+        "rain_confounded": null,
+        "se": 0.012458105846314278,
+        "season_year": 2024,
+        "years_since_planting": 3.665982
+      },
+      {
+        "bsi_ci_high": 0.003258020493161044,
+        "bsi_ci_low": -0.024711360730863784,
+        "bsi_did": -0.010571074055974,
+        "ci_high": 0.0699823851648719,
+        "ci_low": 0.0006931617760135137,
+        "control_change": 0.058256301515099876,
+        "did": 0.03254921293974174,
+        "mde_80": 0.059318995038239467,
+        "n_control_blocks": 1257,
+        "n_control_pixels": 1872,
+        "n_plot_blocks": 20,
+        "n_plot_pixels": 400,
+        "p_boot_gt0": 0.9545,
+        "phase_mode": "canopy_closure",
+        "placebo_n_used": 200,
+        "placebo_p": 0.5174129353233831,
+        "plot_change": 0.09080551445484161,
+        "plot_id": "example_long",
+        "rain": {
+          "anomaly_diff_vs_baseline_pp": null,
+          "baseline_anomaly_pct": null,
+          "baseline_year": 2020,
+          "confounded": null,
+          "metric": null,
+          "season_anomaly_pct": null
+        },
+        "rain_anom_diff_pp": null,
+        "rain_confounded": null,
+        "se": 0.02118535537079981,
+        "season_year": 2025,
+        "years_since_planting": 4.665298
+      }
+    ],
+    "seed": 20260101,
+    "warnings": []
+  },
+  "limitations": [
+    "Sentinel-2 at 10 m cannot resolve individual saplings; early-year output is a greening trajectory relative to baseline and control, not a forest classification.",
+    "Decision support and triage evidence for auditors, not a replacement for field inspection."
+  ],
+  "persistence": {
+    "available": true,
+    "changepoint": {
+      "available": true,
+      "index": 3,
+      "method": "single_changepoint_sse_permutation",
+      "p": 0.2,
+      "shift": 0.029370772864368802,
+      "split_year": 2024
+    },
+    "config": {
+      "drop_probability": 0.9,
+      "drop_threshold_ndvi": 0.05,
+      "min_post_seasons_trend": 3
+    },
+    "declines": [
+      {
+        "drop": 0.003516542434309239,
+        "flagged": false,
+        "from_year": 2021,
+        "p_drop": 0.552,
+        "to_year": 2022
+      },
+      {
+        "drop": 0.002186059073569474,
+        "flagged": false,
+        "from_year": 2021,
+        "p_drop": 0.68,
+        "to_year": 2023
+      },
+      {
+        "drop": -0.013812560741321585,
+        "flagged": false,
+        "from_year": 2021,
+        "p_drop": 0.4665,
+        "to_year": 2024
+      },
+      {
+        "drop": -0.027314689907508617,
+        "flagged": false,
+        "from_year": 2024,
+        "p_drop": 0.199,
+        "to_year": 2025
+      }
+    ],
+    "hansen": {
+      "area_ha": 0.0,
+      "area_ha_planting_year": 0.0,
+      "available": true,
+      "by_year": {},
+      "by_year_all": {},
+      "loss_pixels_after_planting": 0,
+      "mean_treecover2000": 0.0,
+      "n_valid_lossyear_pixels": 400,
+      "n_valid_treecover_pixels": 400,
+      "note": "Hansen only flags loss on pixels with tree cover in 2000; it cannot see non-forest changes such as new saplings on bare or agricultural land.",
+      "plantation_year": 2020,
+      "planting_year_loss_pixels": 0,
+      "source": "hansen_gfc.tif"
+    },
+    "notes": [
+      "Spatial autocorrelation is only partly handled by the 50 m blocks.",
+      "A handful of post-planting seasons gives weak trend tests; the Theil-Sen slope and Mann-Kendall p-value are descriptive evidence, not a verdict.",
+      "No sapling-level or canopy claim is made."
+    ],
+    "positive_share": 0.4,
+    "reason": null,
+    "series": [
+      {
+        "ci_high": 0.020629329628120092,
+        "ci_low": -0.03400901020059185,
+        "did": -0.008578037709088465,
+        "has_draws": true,
+        "phase_mode": "greening_trajectory",
+        "season_year": 2021,
+        "stationary_positive": false,
+        "years_since_planting": 0.665298
+      },
+      {
+        "ci_high": 0.016655146214062486,
+        "ci_low": -0.03826487193708409,
+        "did": -0.012094580143397704,
+        "has_draws": true,
+        "phase_mode": "greening_trajectory",
+        "season_year": 2022,
+        "stationary_positive": false,
+        "years_since_planting": 1.664613
+      },
+      {
+        "ci_high": 0.020919197194675675,
+        "ci_low": -0.04027470279384561,
+        "did": -0.01076409678265794,
+        "has_draws": true,
+        "phase_mode": "greening_trajectory",
+        "season_year": 2023,
+        "stationary_positive": false,
+        "years_since_planting": 2.663929
+      },
+      {
+        "ci_high": 0.026792078051157586,
+        "ci_low": -0.014413051613284444,
+        "did": 0.00523452303223312,
+        "has_draws": true,
+        "phase_mode": "greening_trajectory",
+        "season_year": 2024,
+        "stationary_positive": false,
+        "years_since_planting": 3.665982
+      },
+      {
+        "ci_high": 0.0699823851648719,
+        "ci_low": 0.0006931617760135137,
+        "did": 0.03254921293974174,
+        "has_draws": true,
+        "phase_mode": "canopy_closure",
+        "season_year": 2025,
+        "stationary_positive": true,
+        "years_since_planting": 4.665298
+      }
+    ],
+    "sustained_share": 0.2,
+    "trend": {
+      "available": true,
+      "intercept": -0.027858829322051613,
+      "min_post_seasons_trend": 3,
+      "mk_S": 6.0,
+      "mk_method": "exact_permutation",
+      "mk_p": 0.23333333333333334,
+      "mk_tau": 0.6,
+      "n_seasons": 5,
+      "reason": null,
+      "slope_ci_high": 0.019870084863556556,
+      "slope_ci_low": -3.478617433900141e-05,
+      "slope_per_year": 0.009470218710687655
+    }
+  },
+  "plot": {
+    "audit_end_date": "2025-04-30",
+    "boundary": {
+      "path": "boundary.geojson"
+    },
+    "expected_verdict": null,
+    "metadata": {
+      "purpose": "multi-season null test bed"
+    },
+    "name": "Long-window null plot (pipeline test, never planted)",
+    "plantation_start_date": "2020-07-01",
+    "plot_id": "example_long",
+    "reported_area_ha": 4.0,
+    "schema_version": "1.0",
+    "source_note": "Pipeline test: same polygon as the example plot with an arbitrary start date. No real planting occurred.",
+    "synthetic": true
+  },
+  "provenance": null,
+  "run": {
+    "code_commit": "6a6f231cce566ccbd50b62594f587cedd5aaa6fa",
+    "code_dirty": false,
+    "config_hash": "4b0a35237289f19d07c1cabb0837efcff8a2b627a48166c5768f6ce4c5988603",
+    "generated_utc": "2026-12-05T17:24:19Z",
+    "model_version": null,
+    "phase_completed": 5,
+    "run_id": "7cfe2674c5c9f56eab18f033"
+  },
+  "schema_version": "1.0",
+  "trajectory": {
+    "files": {
+      "annual_summary": "analysis/243e0975027e688f/series/annual_summary.csv",
+      "change_class": "analysis/243e0975027e688f/changes/change_class.tif",
+      "change_first_date": "analysis/243e0975027e688f/changes/change_first_date.tif",
+      "changes_chart": "analysis/243e0975027e688f/charts/changes.png",
+      "changes_geojson": "analysis/243e0975027e688f/changes/changes.geojson",
+      "changes_summary": "analysis/243e0975027e688f/changes/changes_summary.json",
+      "chart": "analysis/243e0975027e688f/charts/trajectory.png",
+      "cover_fractions": "analysis/243e0975027e688f/series/cover_fractions.csv",
+      "did_seasons": "analysis/243e0975027e688f/series/did_seasons.csv",
+      "inference_chart": "analysis/243e0975027e688f/charts/inference.png",
+      "persistence": "analysis/243e0975027e688f/persistence/persistence.json",
+      "persists": "analysis/243e0975027e688f/changes/persists.tif",
+      "placebo_dids": "analysis/243e0975027e688f/series/placebo_dids.csv",
+      "placebo_summary": "analysis/243e0975027e688f/inference/placebo_summary.json",
+      "s1_series": "analysis/243e0975027e688f/series/s1_series.csv",
+      "s2_series": "analysis/243e0975027e688f/series/s2_series.csv"
+    },
+    "seasons": [
+      {
+        "complete": true,
+        "control": {
+          "bsi_mean": 0.12496565282344818,
+          "ndbi_mean": 0.07429780066013336,
+          "ndvi_mean": 0.22524540959075093,
+          "ndvi_p10": 0.08987952023744583,
+          "ndvi_p50": 0.19421488046646118,
+          "ndvi_p90": 0.41425079107284557
+        },
+        "control_ndvi_change_vs_baseline": -0.015938153687424766,
+        "did_ndvi_point_estimate": -0.00871136732286279,
+        "is_baseline": true,
+        "phase_mode": null,
+        "plot": {
+          "bsi_mean": 0.12597092986106873,
+          "ndbi_mean": 0.08178200572729111,
+          "ndvi_mean": 0.21440939150750637,
+          "ndvi_p10": 0.09812382236123085,
+          "ndvi_p50": 0.18322304636240005,
+          "ndvi_p90": 0.3890705585479738
+        },
+        "plot_ndvi_change_vs_baseline": -0.024649521010287556,
+        "rain": {
+          "prev_monsoon_anom_pct": -18.186771537825155,
+          "prev_monsoon_mm": 634.7228,
+          "window_anom_pct": -19.34803243643145,
+          "window_mm": 67.8297
+        },
+        "year": 2019,
+        "years_since_planting": null
+      },
+      {
+        "complete": true,
+        "control": {
+          "bsi_mean": 0.12020647525787354,
+          "ndbi_mean": 0.06804767996072769,
+          "ndvi_mean": 0.2571217169656005,
+          "ndvi_p10": 0.09748833477497101,
+          "ndvi_p50": 0.2333412915468216,
+          "ndvi_p90": 0.4624214172363281
+        },
+        "control_ndvi_change_vs_baseline": 0.015938153687424794,
+        "did_ndvi_point_estimate": 0.008711367322862762,
+        "is_baseline": true,
+        "phase_mode": null,
+        "plot": {
+          "bsi_mean": 0.12002229690551758,
+          "ndbi_mean": 0.08289768546819687,
+          "ndvi_mean": 0.2637084335280815,
+          "ndvi_p10": 0.10062818303704262,
+          "ndvi_p50": 0.22338420897722244,
+          "ndvi_p90": 0.5134656548500062
+        },
+        "plot_ndvi_change_vs_baseline": 0.024649521010287556,
+        "rain": {
+          "prev_monsoon_anom_pct": -0.22486937937404125,
+          "prev_monsoon_mm": 774.0746999999999,
+          "window_anom_pct": -3.4364691427869545,
+          "window_mm": 81.2116
+        },
+        "year": 2020,
+        "years_since_planting": null
+      },
+      {
+        "complete": true,
+        "control": {
+          "bsi_mean": 0.07188418507575989,
+          "ndbi_mean": 0.01701935939490795,
+          "ndvi_mean": 0.33597435755343563,
+          "ndvi_p10": 0.13353780806064605,
+          "ndvi_p50": 0.3215135782957077,
+          "ndvi_p90": 0.5547251641750335
+        },
+        "control_ndvi_change_vs_baseline": 0.09479079427525994,
+        "did_ndvi_point_estimate": -0.011320383421926594,
+        "is_baseline": false,
+        "phase_mode": "greening_trajectory",
+        "plot": {
+          "bsi_mean": 0.07035371661186218,
+          "ndbi_mean": 0.03216646984219551,
+          "ndvi_mean": 0.3225293233711273,
+          "ndvi_p10": 0.12157100439071655,
+          "ndvi_p50": 0.2863949239253998,
+          "ndvi_p90": 0.5989482820034029
+        },
+        "plot_ndvi_change_vs_baseline": 0.08347041085333334,
+        "rain": {
+          "prev_monsoon_anom_pct": 32.40415989661923,
+          "prev_monsoon_mm": 1027.217,
+          "window_anom_pct": -5.28660944311135,
+          "window_mm": 79.65559999999999
+        },
+        "year": 2021,
+        "years_since_planting": 0.665298
+      },
+      {
+        "complete": true,
+        "control": {
+          "bsi_mean": 0.0950232446193695,
+          "ndbi_mean": 0.045155119150877,
+          "ndvi_mean": 0.31243803661244895,
+          "ndvi_p10": 0.10023003071546555,
+          "ndvi_p50": 0.30053897202014923,
+          "ndvi_p90": 0.5404417514801025
+        },
+        "control_ndvi_change_vs_baseline": 0.07125447333427326,
+        "did_ndvi_point_estimate": -0.014541662499694519,
+        "is_baseline": false,
+        "phase_mode": "greening_trajectory",
+        "plot": {
+          "bsi_mean": 0.09309492260217667,
+          "ndbi_mean": 0.06415501236915588,
+          "ndvi_mean": 0.2957717233523727,
+          "ndvi_p10": 0.110174860060215,
+          "ndvi_p50": 0.25057966262102127,
+          "ndvi_p90": 0.5723458528518677
+        },
+        "plot_ndvi_change_vs_baseline": 0.05671281083457874,
+        "rain": {
+          "prev_monsoon_anom_pct": 52.802209298021054,
+          "prev_monsoon_mm": 1185.469,
+          "window_anom_pct": -5.649978900552948,
+          "window_mm": 79.35
+        },
+        "year": 2022,
+        "years_since_planting": 1.664613
+      },
+      {
+        "complete": true,
+        "control": {
+          "bsi_mean": 0.08468656241893768,
+          "ndbi_mean": 0.033056799322366714,
+          "ndvi_mean": 0.32282184925737545,
+          "ndvi_p10": 0.10399055853486061,
+          "ndvi_p50": 0.3044404238462448,
+          "ndvi_p90": 0.578379899263382
+        },
+        "control_ndvi_change_vs_baseline": 0.08163828597919975,
+        "did_ndvi_point_estimate": -0.01321117913895481,
+        "is_baseline": false,
+        "phase_mode": "greening_trajectory",
+        "plot": {
+          "bsi_mean": 0.09922266006469727,
+          "ndbi_mean": 0.0648777186870575,
+          "ndvi_mean": 0.3074860193580389,
+          "ndvi_p10": 0.12369213774800301,
+          "ndvi_p50": 0.24972323328256607,
+          "ndvi_p90": 0.5983114778995514
+        },
+        "plot_ndvi_change_vs_baseline": 0.06842710684024494,
+        "rain": {
+          "prev_monsoon_anom_pct": 23.067488088205273,
+          "prev_monsoon_mm": 954.7813,
+          "window_anom_pct": -50.4157643368335,
+          "window_mm": 41.7012
+        },
+        "year": 2023,
+        "years_since_planting": 2.663929
+      },
+      {
+        "complete": true,
+        "control": {
+          "bsi_mean": 0.12394008785486221,
+          "ndbi_mean": 0.07451212406158447,
+          "ndvi_mean": 0.2390944636714955,
+          "ndvi_p10": 0.08497633785009384,
+          "ndvi_p50": 0.21385541558265686,
+          "ndvi_p90": 0.43584334254264856
+        },
+        "control_ndvi_change_vs_baseline": -0.0020890996066801892,
+        "did_ndvi_point_estimate": 0.002687318671384803,
+        "is_baseline": false,
+        "phase_mode": "greening_trajectory",
+        "plot": {
+          "bsi_mean": 0.12234698235988617,
+          "ndbi_mean": 0.08518243581056595,
+          "ndvi_mean": 0.23965713158249854,
+          "ndvi_p10": 0.09679182544350624,
+          "ndvi_p50": 0.1977270543575287,
+          "ndvi_p90": 0.4375896811485291
+        },
+        "plot_ndvi_change_vs_baseline": 0.0005982190647046137,
+        "rain": {
+          "prev_monsoon_anom_pct": null,
+          "prev_monsoon_mm": null,
+          "window_anom_pct": null,
+          "window_mm": null
+        },
+        "year": 2024,
+        "years_since_planting": 3.665982
+      },
+      {
+        "complete": true,
+        "control": {
+          "bsi_mean": 0.10144075006246567,
+          "ndbi_mean": 0.058877188712358475,
+          "ndvi_mean": 0.2856641978750047,
+          "ndvi_p10": 0.07156682759523392,
+          "ndvi_p50": 0.27321791648864746,
+          "ndvi_p90": 0.5443107545375825
+        },
+        "control_ndvi_change_vs_baseline": 0.044480634596828994,
+        "did_ndvi_point_estimate": 0.0299174625193801,
+        "is_baseline": false,
+        "phase_mode": "canopy_closure",
+        "plot": {
+          "bsi_mean": 0.09119448065757751,
+          "ndbi_mean": 0.057342976331710815,
+          "ndvi_mean": 0.313457009634003,
+          "ndvi_p10": 0.11527914106845856,
+          "ndvi_p50": 0.27131395041942596,
+          "ndvi_p90": 0.5966934382915499
+        },
+        "plot_ndvi_change_vs_baseline": 0.0743980971162091,
+        "rain": {
+          "prev_monsoon_anom_pct": null,
+          "prev_monsoon_mm": null,
+          "window_anom_pct": null,
+          "window_mm": null
+        },
+        "year": 2025,
+        "years_since_planting": 4.665298
+      }
+    ]
+  },
+  "verdict": null
+}

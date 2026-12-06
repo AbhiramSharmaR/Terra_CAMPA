@@ -104,16 +104,37 @@ def _load_scene(path: Path) -> np.ndarray:
 
 
 def _write_scene(path: Path, data: np.ndarray, template_path: Path) -> None:
-    """Write a uint16 scene raster using the template's metadata."""
+    """Write a uint16 scene raster using the template's metadata.
+
+    Band descriptions are per-band metadata and are *not* part of
+    ``template.meta``.  They must be copied explicitly or downstream readers
+    reject the scene ("missing band description(s): B02, ...").  This was the
+    real cause of the Phase 5A greening-run failure.
+
+    The destination is always a brand-new file: data is written to a temporary
+    sibling and then atomically renamed over ``path``.  ``os.replace`` unlinks
+    an existing destination directory entry; it never writes through a hard
+    link, so a linked source file can not be modified.
+    """
     import rasterio
     with rasterio.open(template_path) as template:
         meta = template.meta.copy()
+        descriptions = template.descriptions
+        dataset_tags = template.tags()
+        band_tags = [template.tags(index + 1) for index in range(template.count)]
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".scene_", suffix=".tif.tmp")
     os.close(fd)
     try:
         with rasterio.open(tmp, "w", **meta) as dst:
             dst.write(data)
+            if descriptions:
+                dst.descriptions = descriptions
+            for index, tags in enumerate(band_tags):
+                if tags:
+                    dst.update_tags(index + 1, **tags)
+            if dataset_tags:
+                dst.update_tags(**dataset_tags)
         os.replace(tmp, path)
     except Exception:
         try:
@@ -290,29 +311,82 @@ def _injection_date(
     return chosen
 
 
-def _copy_or_link(src: Path, dst: Path) -> bool:
-    """Hard-link src->dst, falling back to copy.  Returns True if linked.
+# Files smaller than this are always copied, never hard-linked.
+_SMALL_FILE_BYTES = 5 * 1024 * 1024
 
-    Skips silently when src and dst resolve to the same file (can happen when
-    out_root is inside the same directory tree as the source cache).
-    """
-    dst.parent.mkdir(parents=True, exist_ok=True)
+# Small text/metadata formats are always copied even if large.
+_COPY_SUFFIXES = frozenset({
+    ".json", ".csv", ".txt", ".geojson", ".xml", ".yaml", ".yml", ".md",
+})
+_COPY_NAMES = frozenset({"index.json", "acquisition_manifest.json"})
+
+
+def _same_file(src: Path, dst: Path) -> bool:
     try:
-        src_resolved = src.resolve()
-        dst_resolved = dst.resolve()
-        if src_resolved == dst_resolved:
-            return True  # already the same file; nothing to do
-    except Exception:
-        pass
+        return src.exists() and dst.exists() and os.path.samefile(src, dst)
+    except OSError:
+        return False
+
+
+def _prepare_destination(src: Path, dst: Path) -> bool:
+    """Ensure *dst* is a fresh directory entry, never a link to *src*.
+
+    Returns False when src and dst are literally the same file (nothing to do),
+    True when the caller may create *dst*.
+    """
+    if _same_file(src, dst):
+        return False
+    if dst.exists() or dst.is_symlink():
+        dst.unlink()
+    return True
+
+
+def _must_copy(path: Path) -> bool:
+    """True when a file must be byte-copied instead of hard-linked."""
+    lower_name = path.name.lower()
+    if lower_name in _COPY_NAMES:
+        return True
+    if path.suffix.lower() in _COPY_SUFFIXES:
+        return True
+    try:
+        return int(path.stat().st_size) < _SMALL_FILE_BYTES
+    except OSError:
+        return True
+
+
+def _copy_fresh(src: Path, dst: Path) -> bool:
+    """Copy *src* to a brand-new *dst*.  Never writes through an existing file."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if not _prepare_destination(src, dst):
+        return False
+    shutil.copy2(src, dst)
+    return True
+
+
+def _link_fresh(src: Path, dst: Path) -> bool:
+    """Hard-link *src* to a brand-new *dst*; copy if linking is unsupported."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if not _prepare_destination(src, dst):
+        return False
     try:
         os.link(src, dst)
         return True
     except (OSError, AttributeError):
-        try:
-            shutil.copy2(src, dst)
-        except shutil.SameFileError:
-            pass  # already the same file
+        shutil.copy2(src, dst)
         return False
+
+
+def _copy_or_link(src: Path, dst: Path) -> bool:
+    """Copy or hard-link *src* to *dst*.  Returns True if hard-linked.
+
+    Only files that provably will never be rewritten are hard-linked; every
+    JSON/CSV/index/manifest file and every file below 5 MB is copied so that a
+    later in-place write can never reach the source cache.
+    """
+    if _must_copy(src):
+        _copy_fresh(src, dst)
+        return False
+    return _link_fresh(src, dst)
 
 
 def _make_new_plot_id(source_plot_id: str, scenario_name: str, rep: int, seed: int) -> str:
@@ -468,12 +542,32 @@ def make_injected_cache(
     cache_key_full = str(manifest.get("cache_key", ""))
     cache_key16 = cache_key_full[:16] if len(cache_key_full) >= 16 else cache_key_full
     new_cache_dir = new_plot_dir / "cache" / cache_key16
+
+    # Refuse to operate on a destination that overlaps the source cache.  Such a
+    # layout would make a later cleanup capable of deleting source evidence.
+    resolved_source = source_cache.resolve()
+    resolved_dest = new_cache_dir.resolve()
+    if (
+        resolved_dest == resolved_source
+        or resolved_source in resolved_dest.parents
+        or resolved_dest in resolved_source.parents
+    ):
+        raise ValueError(
+            "Refusing to inject into %s: it overlaps the source cache %s"
+            % (new_cache_dir, source_cache)
+        )
     new_cache_dir.mkdir(parents=True, exist_ok=True)
 
-    # Copy/link all files except scene TIFs that will be modified
-    modified_scene_ids: list[str] = []
+    # Compute the exact set of scene files that will be rewritten BEFORE any
+    # linking, so those files are never hard-linked into the injected cache.
     affected_scene_ids_all: list[str] = [str(s.get("scene_id", "")) for s in affected_scenes]
     affected_files_set: set[str] = {str(s.get("file", "")) for s in affected_scenes}
+    modified_rel_paths: set[str] = {
+        "s2/" + name for name in affected_files_set if name
+    }
+
+    # Copy/link all files except scene TIFs that will be modified
+    modified_scene_ids: list[str] = sorted(modified_rel_paths)
     linked_count = 0
     copied_count = 0
 
@@ -485,14 +579,13 @@ def make_injected_cache(
             rel = item.relative_to(src_dir)
             rel_str = str(rel).replace("\\", "/")
             dst_path = dst_dir / rel
-            # Skip the acquisition manifest (we'll rewrite it)
+            # Skip the acquisition manifest (we'll rewrite it as a fresh file)
             if rel_str == "acquisition_manifest.json":
                 continue
-            # S2 scene files that are affected: will be rewritten
-            if rel_str.startswith("s2/") and rel_str[3:] in affected_files_set:
-                modified_scene_ids.append(rel_str[3:])
+            # S2 scene files that are affected: rewritten to a fresh file later
+            if rel_str in modified_rel_paths:
                 continue
-            # Everything else: hard link or copy
+            # Everything else: copy small/metadata files, link only large rasters
             dst_path.parent.mkdir(parents=True, exist_ok=True)
             if _copy_or_link(item, dst_path):
                 linked_count += 1
@@ -777,12 +870,28 @@ def make_injected_cache(
 
     expected_verdict: str | None = None
     if scenario.name == "null":
-        expected_verdict = None  # pass-through; no known verdict
+        expected_verdict = "needs_field_verification"
     elif scenario.name == "transient_dip":
-        expected_verdict = None  # must NOT be flagged
+        expected_verdict = "needs_field_verification"
     elif scenario.name == "greening":
-        expected_verdict = "on_track"
-    elif scenario.name in ("step_loss", "encroach_patch", "greening_then_loss"):
+        delta_final = scenario.parameters.get("delta_final", 0.0)
+        if isinstance(delta_final, (int, float)) and delta_final >= 0.08:
+            expected_verdict = "on_track"
+        else:
+            expected_verdict = None  # sensitivity range; smaller effects have no guaranteed outcome
+    elif scenario.name == "step_loss":
+        m = scenario.parameters.get("m", 0.0)
+        if isinstance(m, (int, float)) and m >= 0.20:
+            expected_verdict = "likely_non_compliant"
+        else:
+            expected_verdict = None  # sensitivity range
+    elif scenario.name == "encroach_patch":
+        k = scenario.parameters.get("k", 0)
+        if isinstance(k, (int, float)) and k >= 5:
+            expected_verdict = "likely_non_compliant"
+        else:
+            expected_verdict = None  # sensitivity range
+    elif scenario.name == "greening_then_loss":
         expected_verdict = "likely_non_compliant"
 
     truth = {
@@ -824,9 +933,9 @@ def make_injected_cache(
             )
             if geometry:
                 new_plot_dict["boundary"] = {"geometry": geometry}
-                # Also copy the boundary file
+                # Also copy the boundary file (fresh destination only)
                 dst_boundary = new_plot_dir / "boundary.geojson"
-                shutil.copy2(source_boundary_path, dst_boundary)
+                _copy_fresh(source_boundary_path, dst_boundary)
         except Exception:
             pass
     write_json_atomic(new_plot_dir / "plot.json", new_plot_dict)

@@ -545,15 +545,24 @@ def _print_verdict(audit_result: Mapping[str, Any]) -> None:
     if state is None:
         return
     print("Verdict (Phase 5):")
+    conf = verdict.get("confidence")
+    conf_str = "null" if conf is None else str(conf)
     print(
         "  state=%s confidence=%s label=%s phase_mode=%s"
         % (
             state,
-            verdict.get("confidence"),
+            conf_str,
             verdict.get("confidence_label"),
             verdict.get("phase_mode"),
         )
     )
+    # Data sufficiency summary
+    ds = verdict.get("data_sufficiency")
+    if isinstance(ds, Mapping):
+        print(
+            "  data_sufficiency: passed=%s failed_gates=%s"
+            % (ds.get("passed"), ds.get("failed_gates") or [])
+        )
     headline = verdict.get("headline")
     if headline:
         print("  headline: %s" % headline)

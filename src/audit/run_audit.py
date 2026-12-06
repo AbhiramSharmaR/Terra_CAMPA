@@ -21,6 +21,30 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
 
+def _format_confidence(confidence, confidence_label: str) -> str:
+    """Format a verdict confidence for console output.
+
+    Data-sufficiency-gated verdicts intentionally use ``None``; those must
+    print a clear "not applicable" message instead of raising TypeError.
+    """
+    if confidence is None:
+        return "not applicable (%s)" % confidence_label
+    return "%.3f (%s)" % (confidence, confidence_label)
+
+
+def _print_verdict_summary(verdict_dict) -> None:
+    """Print the verdict summary shown by the CLI."""
+    print("Verdict: %s" % verdict_dict["state"])
+    print(
+        "  confidence: %s"
+        % _format_confidence(
+            verdict_dict["confidence"],
+            verdict_dict["confidence_label"],
+        )
+    )
+    print("  headline: %s" % verdict_dict["headline"])
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m src.audit.run_audit",
@@ -103,9 +127,7 @@ def main(argv=None) -> int:
 
     # Write verdict.json
     verdict_path = write_verdict(verdict_dict, analysis_dir)
-    print("Verdict: %s" % verdict_dict["state"])
-    print("  confidence: %.3f (%s)" % (verdict_dict["confidence"], verdict_dict["confidence_label"]))
-    print("  headline: %s" % verdict_dict["headline"])
+    _print_verdict_summary(verdict_dict)
 
     # Update audit_result.json with frozen verdict keys + additive Phase 5A keys
     audit_result["verdict"] = verdict_for_audit_result(audit_result, cfg)
@@ -135,7 +157,7 @@ def main(argv=None) -> int:
     print("Bundle: %s" % bundle_result["bundle_dir"])
     print("  entry_sha256: %s" % bundle_result["entry_sha256"])
     if bundle_result.get("dirty_warning"):
-        print("  WARNING: %s" % bundle_result["dirty_warning"])
+        print("  %s" % bundle_result["dirty_warning"])
 
     return 0
 

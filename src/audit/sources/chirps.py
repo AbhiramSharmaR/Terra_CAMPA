@@ -53,6 +53,16 @@ from ..schemas import GridSpec
 _ERDDAP_SOURCE_LABEL = "CHIRPS-2.0 monthly via NOAA ERDDAP chirps20GlobalMonthlyP05"
 
 # ---------------------------------------------------------------------------
+# Error classification constants.
+# ---------------------------------------------------------------------------
+_ERR_HOST_UNREACHABLE = "host_unreachable"
+_ERR_DATASET_UNAVAILABLE = "dataset_unavailable"
+_ERR_NO_RESULTS = "no_results"
+_ERR_NO_VALID_VALUES = "no_valid_values"
+_ERR_HTTP_5XX = "http_5xx"
+_ERR_HTTP_4XX_OTHER = "http_4xx_other"
+
+# ---------------------------------------------------------------------------
 # In-process cache: coverage_end per ERDDAP base URL (avoids repeat .das
 # fetches within a single Python process / test run).
 # ---------------------------------------------------------------------------
@@ -74,6 +84,44 @@ _USER_AGENT = "GeoSpectra/0.1 (research prototype)"
 
 class ChirpsError(RuntimeError):
     """Non-fatal CHIRPS acquisition error."""
+
+
+def _classify_error(exc: Exception, response_body: bytes | None = None) -> str:
+    """Classify a CHIRPS fetch error into one of the defined error classes.
+
+    Returns one of: host_unreachable, dataset_unavailable, no_results,
+    no_valid_values, http_5xx, http_4xx_other.
+    """
+    import socket
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code == 404:
+            # Distinguish dataset_unavailable (body mentions unknown datasetID)
+            # from generic not-found.
+            body = response_body or b""
+            if not body:
+                try:
+                    body = exc.read()
+                except Exception:
+                    body = b""
+            body_text = body.decode("utf-8", errors="replace").lower()
+            if "unknown datasetid" in body_text:
+                return _ERR_DATASET_UNAVAILABLE
+            return _ERR_NO_RESULTS
+        if 500 <= exc.code < 600:
+            return _ERR_HTTP_5XX
+        return _ERR_HTTP_4XX_OTHER
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return _ERR_HOST_UNREACHABLE
+    if isinstance(exc, OSError):
+        msg = str(exc).lower()
+        if any(kw in msg for kw in (
+            "connection refused", "name or service not known",
+            "nodename nor servname", "timeout", "timed out",
+            "ssl", "certificate", "connection reset",
+        )):
+            return _ERR_HOST_UNREACHABLE
+        return _ERR_HOST_UNREACHABLE  # all OSError treated as network-level
+    return _ERR_NO_RESULTS
 
 
 # ===========================================================================
@@ -164,28 +212,89 @@ def _read_csv_months(csv_path: Path) -> set[tuple[int, int]] | None:
         return None
 
 
-def _write_meta_sidecar(csv_path: Path, beyond: list[tuple[int, int]]) -> None:
-    """Write a sidecar .meta.json alongside the CSV to record beyond-coverage months."""
+def _read_csv_rows(csv_path: Path) -> list[dict[str, Any]]:
+    """Read a CHIRPS CSV into row dicts; return [] if unreadable."""
+    rows: list[dict[str, Any]] = []
+    try:
+        if not csv_path.is_file():
+            return []
+        with csv_path.open("r", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                try:
+                    rows.append({
+                        "year": int(row["year"]),
+                        "month": int(row["month"]),
+                        "precip_mm": float(row["precip_mm"]),
+                        "n_pixels": int(row.get("n_pixels") or 1),
+                        "source": str(row.get("source") or ""),
+                    })
+                except (KeyError, TypeError, ValueError):
+                    continue
+    except Exception:
+        return []
+    return rows
+
+
+def _write_meta_sidecar(
+    csv_path: Path,
+    beyond: list[tuple[int, int]],
+    dataset_id: str | None = None,
+    *,
+    host: str | None = None,
+    kind: str | None = None,
+) -> None:
+    """Write a sidecar .meta.json alongside the CSV.
+
+    Records beyond-coverage months plus the provenance of the producing
+    dataset (host, dataset id and kind) so that a later run can refuse to mix
+    datasets inside one CSV.
+    """
     meta_path = csv_path.with_suffix(".csv.meta.json")
-    meta = {"beyond": [{"year": ym[0], "month": ym[1]} for ym in beyond]}
+    meta: dict[str, Any] = {
+        "beyond": [{"year": ym[0], "month": ym[1]} for ym in beyond],
+    }
+    if dataset_id is not None:
+        meta["dataset_id"] = dataset_id
+    if host is not None:
+        meta["host"] = host
+    if kind is not None:
+        meta["kind"] = kind
     write_atomic(meta_path, json.dumps(meta, indent=2).encode("utf-8"))
 
 
-def _read_meta_sidecar(csv_path: Path) -> list[tuple[int, int]] | None:
-    """Read the sidecar .meta.json and return beyond-coverage months as list of (year, month).
-    
-    Returns None if the sidecar is missing or unreadable.
-    """
+def _read_meta_sidecar_full(csv_path: Path) -> dict[str, Any] | None:
+    """Read the full sidecar dict, or None if missing/unreadable."""
     meta_path = csv_path.with_suffix(".csv.meta.json")
     try:
         if not meta_path.is_file():
             return None
         with meta_path.open("r", encoding="utf-8") as f:
             meta = json.load(f)
-        beyond = meta.get("beyond", [])
-        return [(int(item["year"]), int(item["month"])) for item in beyond]
+        if not isinstance(meta, dict):
+            return None
+        return meta
     except Exception:
         return None
+
+
+def _read_meta_sidecar(csv_path: Path) -> tuple[list[tuple[int, int]] | None, str | None]:
+    """Read the sidecar .meta.json.
+
+    Returns (beyond_months, dataset_id).
+    Returns (None, None) if the sidecar is missing or unreadable.
+    Old sidecars without dataset_id return dataset_id=None, treated as
+    'chirps20GlobalMonthlyP05' by callers.
+    """
+    meta = _read_meta_sidecar_full(csv_path)
+    if meta is None:
+        return None, None
+    try:
+        beyond_raw = meta.get("beyond", [])
+        beyond = [(int(item["year"]), int(item["month"])) for item in beyond_raw]
+        dataset_id = meta.get("dataset_id")  # None for old sidecars
+        return beyond, dataset_id
+    except Exception:
+        return None, None
 
 
 # ===========================================================================
@@ -205,8 +314,16 @@ def _http_get_real(url: str, timeout_s: float) -> bytes:
                 return resp.read()
         except urllib.error.HTTPError as exc:
             if 400 <= exc.code < 500:
+                # Read body for classification before the response is closed.
+                try:
+                    body = exc.read()
+                except Exception:
+                    body = b""
+                error_class = _classify_error(exc, body)
+                body_text = body.decode("utf-8", errors="replace")
                 raise ChirpsError(
-                    "HTTP %d from ERDDAP — will not retry: %s" % (exc.code, url)
+                    "HTTP %d from ERDDAP [%s] — will not retry: %s"
+                    % (exc.code, error_class, url)
                 ) from exc
             # 5xx: retry with backoff
             last_exc = exc
@@ -214,9 +331,10 @@ def _http_get_real(url: str, timeout_s: float) -> bytes:
             last_exc = exc
         if attempt < _MAX_RETRIES - 1:
             time.sleep(_RETRY_BASE_S * (2 ** attempt))
+    error_class = _classify_error(last_exc) if last_exc is not None else _ERR_NO_RESULTS
     raise ChirpsError(
-        "ERDDAP request failed after %d attempts: %s — %s"
-        % (_MAX_RETRIES, url, last_exc)
+        "ERDDAP request failed after %d attempts [%s]: %s — %s"
+        % (_MAX_RETRIES, error_class, url, last_exc)
     ) from last_exc
 
 
@@ -235,7 +353,10 @@ def _fetch_coverage_end(
     timeout_s: float,
     http_get: Callable[[str, float], bytes] | None,
 ) -> str | None:
-    """Return the ``time_coverage_end`` for the ERDDAP dataset, cached per URL."""
+    """Return the ``time_coverage_end`` for the ERDDAP dataset, cached per URL.
+
+    Returns None if the .das request fails (including dataset_unavailable).
+    """
     if erddap_url in _COVERAGE_END_CACHE:
         return _COVERAGE_END_CACHE[erddap_url]
     das_url = erddap_url.rstrip("/") + ".das"
@@ -243,6 +364,9 @@ def _fetch_coverage_end(
     try:
         raw = getter(das_url, timeout_s)
         result = _parse_das_coverage_end(raw.decode("utf-8", errors="replace"))
+    except ChirpsError as exc:
+        # dataset_unavailable or host_unreachable from .das — record as None
+        result = None
     except Exception:
         result = None
     _COVERAGE_END_CACHE[erddap_url] = result
@@ -299,12 +423,17 @@ def _cell_cache_path(
     lon: float,
     year: int,
     month: int,
+    dataset_id: str | None = None,
 ) -> Path:
+    """Return the cell cache path, optionally namespaced by dataset_id."""
     lat_tag = "%.6f" % lat
     lon_tag = "%.6f" % lon
-    return erddap_cache_dir / ("%s_%s" % (lat_tag, lon_tag)) / (
-        "%04d-%02d.json" % (year, month)
-    )
+    cell_dir = erddap_cache_dir / ("%s_%s" % (lat_tag, lon_tag))
+    if dataset_id:
+        # Sanitize the dataset_id for use as a path component.
+        safe_id = dataset_id.replace("/", "_").replace("\\", "_")
+        return cell_dir / safe_id / ("%04d-%02d.json" % (year, month))
+    return cell_dir / ("%04d-%02d.json" % (year, month))
 
 
 def _load_cell_cache(path: Path) -> dict[str, Any] | None:
@@ -349,6 +478,11 @@ def _build_erddap_csv_url(
     )
 
 
+def _build_erddap_url_for_dataset(host: str, dataset_id: str) -> str:
+    """Build the full ERDDAP griddap URL for a dataset on a host."""
+    return "%s/griddap/%s" % (host.rstrip("/"), dataset_id)
+
+
 def _parse_erddap_csv(raw: bytes) -> list[dict[str, Any]]:
     """Parse ERDDAP griddap CSV, skipping the units row.
 
@@ -386,6 +520,10 @@ def _parse_erddap_csv(raw: bytes) -> list[dict[str, Any]]:
     return result
 
 
+# Alias for backward compatibility and test imports.
+_parse_erddap_csv_monthly = _parse_erddap_csv
+
+
 def _time_to_ym(time_str: str) -> tuple[int, int] | None:
     """Parse ``2022-01-01T00:00:00Z`` → ``(2022, 1)``."""
     try:
@@ -399,10 +537,11 @@ def _fetch_erddap(
     months: list[tuple[int, int]],
     cfg: Any,
     bbox: Sequence[float],
-    out_csv: str | Path,
+    out_csv: str | Path | None,
     erddap_cache_dir: Path,
     *,
     http_get: Callable[[str, float], bytes] | None = None,
+    dataset_id: str | None = None,
 ) -> dict[str, Any]:
     """Fetch CHIRPS via NOAA ERDDAP griddap.
 
@@ -465,7 +604,9 @@ def _fetch_erddap(
             # Identify months not yet in the cell cache.
             to_fetch: list[tuple[int, int]] = []
             for ym in within:
-                cp = _cell_cache_path(erddap_cache_dir, cell_lat, cell_lon, ym[0], ym[1])
+                cp = _cell_cache_path(
+                    erddap_cache_dir, cell_lat, cell_lon, ym[0], ym[1], dataset_id
+                )
                 if _load_cell_cache(cp) is None:
                     to_fetch.append(ym)
 
@@ -503,7 +644,8 @@ def _fetch_erddap(
                                 })
                                 # Write None to cache so we don't re-request.
                                 cp = _cell_cache_path(
-                                    erddap_cache_dir, cell_lat, cell_lon, ym[0], ym[1]
+                                    erddap_cache_dir, cell_lat, cell_lon,
+                                    ym[0], ym[1], dataset_id,
                                 )
                                 _save_cell_cache(cp, {"precip_mm": None, "error": err_str})
                         continue
@@ -519,7 +661,8 @@ def _fetch_erddap(
                         if rng_start <= ym <= rng_end:
                             p = fetched_obs.get(ym)
                             cp = _cell_cache_path(
-                                erddap_cache_dir, cell_lat, cell_lon, ym[0], ym[1]
+                                erddap_cache_dir, cell_lat, cell_lon,
+                                ym[0], ym[1], dataset_id,
                             )
                             _save_cell_cache(cp, {"precip_mm": p})
 
@@ -527,7 +670,9 @@ def _fetch_erddap(
         for ym in within:
             cell_values: list[float] = []
             for cell_lat, cell_lon in plot_cells:
-                cp = _cell_cache_path(erddap_cache_dir, cell_lat, cell_lon, ym[0], ym[1])
+                cp = _cell_cache_path(
+                    erddap_cache_dir, cell_lat, cell_lon, ym[0], ym[1], dataset_id
+                )
                 cached = _load_cell_cache(cp)
                 if cached is not None and cached.get("precip_mm") is not None:
                     cell_values.append(float(cached["precip_mm"]))
@@ -555,14 +700,16 @@ def _fetch_erddap(
                 })
                 retrieved_count += 1
 
-    _write_csv(out_csv, rows)
-    _write_meta_sidecar(Path(out_csv), beyond)
+    if out_csv is not None:
+        _write_csv(out_csv, rows)
+        _write_meta_sidecar(Path(out_csv), beyond, dataset_id=dataset_id)
 
     retrieved_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     details: dict[str, Any] = {
         "method": "erddap",
         "erddap_url": erddap_url,
         "variable": variable,
+        "dataset_id": dataset_id,
         "coverage_end": coverage_end,
         "months_requested": len(within),
         "months_retrieved": retrieved_count,
@@ -583,8 +730,550 @@ def _fetch_erddap(
     }
 
 
+def _build_erddap_csv_url_daily(
+    erddap_url: str,
+    variable: str,
+    year: int,
+    lat: float,
+    lon: float,
+) -> str:
+    """Build a griddap CSV URL for a full calendar year of daily data."""
+    start_str = "%04d-01-01" % year
+    end_str = "%04d-12-31" % year
+    base = erddap_url.rstrip("/")
+    return (
+        "%s.csv?%s[(%s):1:(%s)][(%s):1:(%s)][(%s):1:(%s)]"
+        % (base, variable, start_str, end_str, lat, lat, lon, lon)
+    )
+
+
+def _days_in_month(year: int, month: int) -> int:
+    import calendar
+    return calendar.monthrange(year, month)[1]
+
+
+def _build_erddap_csv_url_daily_month(
+    erddap_url: str,
+    variable: str,
+    ym: tuple[int, int],
+    lat: float,
+    lon: float,
+) -> str:
+    """Build a daily griddap CSV URL for one complete calendar month."""
+    year, month = ym
+    start_str = "%04d-%02d-01" % (year, month)
+    end_str = "%04d-%02d-%02d" % (year, month, _days_in_month(year, month))
+    base = erddap_url.rstrip("/")
+    return (
+        "%s.csv?%s[(%s):1:(%s)][(%s):1:(%s)][(%s):1:(%s)]"
+        % (base, variable, start_str, end_str, lat, lat, lon, lon)
+    )
+
+
+def _aggregate_daily_to_monthly(
+    daily_rows: list[dict[str, Any]],
+    year: int,
+) -> dict[tuple[int, int], float | None]:
+    """Sum daily mm/day values to calendar-month totals for a given year.
+
+    A month is accepted only when every day of that month is present and
+    has a finite non-missing value.  Incomplete months map to None.
+    """
+    # Build a dict of (month, day) -> precip
+    day_values: dict[tuple[int, int], float] = {}
+    for row in daily_rows:
+        ym = _time_to_ym(row["time"])
+        if ym is None or ym[0] != year:
+            continue
+        precip = row.get("precip")
+        if precip is not None and math.isfinite(precip):
+            # Extract day from time string
+            try:
+                dt = datetime.fromisoformat(row["time"].replace("Z", "+00:00"))
+                day_values[(dt.month, dt.day)] = precip
+            except ValueError:
+                pass
+
+    result: dict[tuple[int, int], float | None] = {}
+    for month in range(1, 13):
+        days = _days_in_month(year, month)
+        monthly_total = 0.0
+        complete = True
+        for day in range(1, days + 1):
+            v = day_values.get((month, day))
+            if v is None:
+                complete = False
+                break
+            monthly_total += v
+        result[(year, month)] = round(monthly_total, 4) if complete else None
+    return result
+
+
+def _fetch_erddap_daily(
+    months: list[tuple[int, int]],
+    erddap_url: str,
+    variable: str,
+    timeout_s: float,
+    bbox: Sequence[float],
+    erddap_cache_dir: Path,
+    dataset_id: str,
+    *,
+    http_get: Callable[[str, float], bytes] | None = None,
+) -> dict[str, Any]:
+    """Fetch daily CHIRPS from ERDDAP and aggregate to monthly totals.
+
+    One request per cell per year.  If a year request fails, retries month-by-month.
+    Returns a result dict compatible with _fetch_erddap output format.
+    """
+    getter = http_get if http_get is not None else _http_get_real
+    west, south, east, north = (float(v) for v in bbox)
+    plot_cells = _cells_for_bbox(west, south, east, north)
+    centre_lon = (west + east) / 2.0
+    centre_lat = (south + north) / 2.0
+    if not plot_cells:
+        nc = _nearest_cell(centre_lon, centre_lat)
+        plot_cells = [nc]
+        used_nearest = True
+    else:
+        used_nearest = False
+
+    years_needed = sorted({ym[0] for ym in months})
+
+    rows: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    source_label = "%s daily summed to monthly" % dataset_id
+
+    for cell_lat, cell_lon in plot_cells:
+        for year in years_needed:
+            url_year = _build_erddap_csv_url_daily(erddap_url, variable, year, cell_lat, cell_lon)
+            year_ok = False
+            try:
+                raw = getter(url_year, timeout_s)
+                daily_rows = _parse_erddap_csv(raw)
+                # Check for no-valid-values
+                if not any(r.get("precip") is not None for r in daily_rows):
+                    raise ChirpsError(
+                        "daily fetch: no valid values for year %d [%s]" % (year, _ERR_NO_VALID_VALUES)
+                    )
+                monthly = _aggregate_daily_to_monthly(daily_rows, year)
+                year_ok = True
+                for (m_year, m_month), total in monthly.items():
+                    ym = (m_year, m_month)
+                    if ym not in months:
+                        continue
+                    cp = _cell_cache_path(erddap_cache_dir, cell_lat, cell_lon, m_year, m_month, dataset_id)
+                    if total is None:
+                        _save_cell_cache(cp, {"precip_mm": None, "source": source_label,
+                                               "incomplete_days": True})
+                    else:
+                        _save_cell_cache(cp, {"precip_mm": total, "source": source_label})
+            except ChirpsError as exc:
+                # Try month by month as fallback
+                months_in_year = [(year, m) for m in range(1, 13) if (year, m) in months]
+                for ym in months_in_year:
+                    # For monthly fallback on a daily dataset, fetch the full
+                    # calendar month day by day (not just the first day).
+                    url_m = _build_erddap_csv_url_daily_month(
+                        erddap_url, variable, ym, cell_lat, cell_lon
+                    )
+                    try:
+                        raw_m = getter(url_m, timeout_s)
+                        daily_m = _parse_erddap_csv(raw_m)
+                        monthly_m = _aggregate_daily_to_monthly(daily_m, ym[0])
+                        total_m = monthly_m.get(ym)
+                        cp = _cell_cache_path(erddap_cache_dir, cell_lat, cell_lon,
+                                               ym[0], ym[1], dataset_id)
+                        if total_m is None:
+                            _save_cell_cache(cp, {"precip_mm": None, "source": source_label,
+                                                   "incomplete_days": True})
+                        else:
+                            _save_cell_cache(cp, {"precip_mm": total_m, "source": source_label})
+                    except ChirpsError as exc2:
+                        errors.append({
+                            "year": ym[0], "month": ym[1],
+                            "error": "daily: %s" % exc2,
+                        })
+                        cp = _cell_cache_path(erddap_cache_dir, cell_lat, cell_lon,
+                                               ym[0], ym[1], dataset_id)
+                        _save_cell_cache(cp, {"precip_mm": None, "error": str(exc2)})
+
+    # Aggregate across cells
+    retrieved_count = 0
+    for ym in months:
+        cell_values = []
+        for cell_lat, cell_lon in plot_cells:
+            cp = _cell_cache_path(erddap_cache_dir, cell_lat, cell_lon, ym[0], ym[1], dataset_id)
+            cached = _load_cell_cache(cp)
+            if cached is not None and cached.get("precip_mm") is not None:
+                cell_values.append(float(cached["precip_mm"]))
+        already_errored = any(e["year"] == ym[0] and e["month"] == ym[1] for e in errors)
+        if cell_values:
+            precip_mm = round(float(np.mean(cell_values)), 4)
+            rows.append({
+                "year": int(ym[0]), "month": int(ym[1]),
+                "precip_mm": precip_mm,
+                "n_pixels": len(cell_values),
+                "source": source_label,
+            })
+            retrieved_count += 1
+        elif not already_errored:
+            errors.append({
+                "year": ym[0], "month": ym[1],
+                "error": "daily: no valid values for %04d-%02d" % ym,
+            })
+
+    return {
+        "rows": rows,
+        "errors": errors,
+        "to_download": 0,
+        "details": {
+            "method": "erddap_daily",
+            "erddap_url": erddap_url,
+            "variable": variable,
+            "dataset_id": dataset_id,
+            "months_requested": len(months),
+            "months_retrieved": retrieved_count,
+            "nearest_cell_fallback": used_nearest,
+        },
+        "beyond": [],
+    }
+
+
+def _fetch_erddap_candidate(
+    months: list[tuple[int, int]],
+    host: str,
+    dataset: dict,
+    cfg: Any,
+    bbox: Sequence[float],
+    erddap_cache_dir: Path,
+    audit_end_ym: tuple[int, int] | None,
+    *,
+    http_get: Callable[[str, float], bytes] | None = None,
+) -> dict[str, Any]:
+    """Fetch one (host, dataset) candidate; return standardised result dict.
+
+    Returned dict keys: rows, errors, details (includes host/dataset/kind),
+    beyond, outcome_class, n_valid_months, last_valid_month.
+    """
+    dataset_id = dataset["id"]
+    kind = dataset["kind"]
+    variable = dataset.get("variable", "precip")
+    timeout_s = float(cfg.http_timeout_s)
+
+    erddap_url = _build_erddap_url_for_dataset(host, dataset_id)
+
+    # Check .das for coverage end (also validates dataset reachability)
+    getter = http_get if http_get is not None else _http_get_real
+    das_url = erddap_url.rstrip("/") + ".das"
+    coverage_end: str | None = None
+    try:
+        das_raw = getter(das_url, timeout_s)
+        coverage_end = _parse_das_coverage_end(das_raw.decode("utf-8", errors="replace"))
+        # Let _fetch_erddap reuse this .das result rather than fetching again.
+        _COVERAGE_END_CACHE[erddap_url] = coverage_end
+    except ChirpsError as exc:
+        _COVERAGE_END_CACHE[erddap_url] = None
+        err_msg = str(exc)
+        body_b = b""
+        try:
+            # Try to extract body from the error message for classification
+            import urllib.error
+        except Exception:
+            pass
+        error_class = _ERR_HOST_UNREACHABLE if "attempt" in err_msg.lower() else _ERR_NO_RESULTS
+        if "unknown datasetid" in err_msg.lower():
+            error_class = _ERR_DATASET_UNAVAILABLE
+        elif "HTTP 4" in err_msg:
+            error_class = _ERR_DATASET_UNAVAILABLE if "404" in err_msg else _ERR_HTTP_4XX_OTHER
+        elif "HTTP 5" in err_msg:
+            error_class = _ERR_HTTP_5XX
+        elif "attempt" in err_msg.lower():
+            error_class = _ERR_HOST_UNREACHABLE
+        return {
+            "rows": [], "errors": [], "beyond": [],
+            "details": {"host": host, "dataset": dataset_id, "kind": kind,
+                        "das_coverage_end": None, "erddap_url": erddap_url},
+            "outcome_class": error_class,
+            "n_valid_months": 0,
+            "last_valid_month": None,
+        }
+    except Exception as exc:
+        _COVERAGE_END_CACHE[erddap_url] = None
+        return {
+            "rows": [], "errors": [], "beyond": [],
+            "details": {"host": host, "dataset": dataset_id, "kind": kind,
+                        "das_coverage_end": None, "erddap_url": erddap_url},
+            "outcome_class": _ERR_HOST_UNREACHABLE,
+            "n_valid_months": 0,
+            "last_valid_month": None,
+        }
+
+    if kind == "monthly":
+        # Use _fetch_erddap with this specific host/dataset URL
+        # Temporarily set cfg attributes via a proxy object
+        class _CfgProxy:
+            def __getattr__(self, name):
+                return getattr(cfg, name)
+        proxy = _CfgProxy()
+        proxy.chirps_erddap_url = erddap_url
+        proxy.chirps_erddap_variable = variable
+        result = _fetch_erddap(
+            months, proxy, bbox, None,
+            erddap_cache_dir,
+            http_get=http_get,
+            dataset_id=dataset_id,
+        )
+        result_rows = result["rows"]
+        result_errors = result["errors"]
+        result_beyond = result["beyond"]
+    else:
+        # Daily dataset
+        result = _fetch_erddap_daily(
+            months, erddap_url, variable, timeout_s, bbox,
+            erddap_cache_dir, dataset_id,
+            http_get=http_get,
+        )
+        result_rows = result["rows"]
+        result_errors = result["errors"]
+        result_beyond = []
+
+    # Count valid months (months up to audit_end_ym that have a valid value)
+    valid_months_set = {(r["year"], r["month"]) for r in result_rows}
+    if audit_end_ym is not None:
+        valid_needed = {ym for ym in valid_months_set if ym <= audit_end_ym}
+    else:
+        valid_needed = valid_months_set
+    n_valid = len(valid_needed)
+    last_valid: tuple[int, int] | None = max(valid_months_set) if valid_months_set else None
+    last_valid_str = "%04d-%02d" % last_valid if last_valid else None
+
+    # Is this candidate COMPLETE?
+    # Complete = every needed month up to audit_end_ym has a valid value
+    months_up_to_end = {ym for ym in months if audit_end_ym is None or ym <= audit_end_ym}
+    is_complete = months_up_to_end.issubset(valid_months_set) and bool(months_up_to_end)
+
+    outcome = "complete" if is_complete else ("partial" if n_valid > 0 else "empty")
+
+    return {
+        "rows": result_rows,
+        "errors": result_errors,
+        "beyond": result_beyond,
+        "details": {
+            "host": host,
+            "dataset": dataset_id,
+            "kind": kind,
+            "das_coverage_end": coverage_end,
+            "erddap_url": erddap_url,
+            "months_requested": len(months),
+            "months_retrieved": len(result_rows),
+        },
+        "outcome_class": outcome,
+        "n_valid_months": n_valid,
+        "last_valid_month": last_valid_str,
+        "is_complete": is_complete,
+    }
+
+
+def _configured_dataset_ids(cfg: Any) -> set[str]:
+    """Return the dataset ids currently configured (defaults to monthly P05)."""
+    datasets = getattr(cfg, "chirps_erddap_datasets", None)
+    if isinstance(datasets, (list, tuple)) and datasets:
+        ids = {
+            str(ds.get("id"))
+            for ds in datasets
+            if isinstance(ds, dict) and ds.get("id")
+        }
+        if ids:
+            return ids
+    return {"chirps20GlobalMonthlyP05"}
+
+
+def _iter_candidates(cfg: Any) -> list[tuple[str, dict]]:
+    """Return (host, dataset) candidates, host-major, monthly before daily."""
+    hosts = getattr(cfg, "chirps_erddap_hosts", None)
+    datasets = getattr(cfg, "chirps_erddap_datasets", None)
+    if not isinstance(hosts, (list, tuple)) or not hosts:
+        return []
+    if not isinstance(datasets, (list, tuple)) or not datasets:
+        return []
+    candidates: list[tuple[str, dict]] = []
+    for host in hosts:
+        ordered = sorted(
+            (dict(ds) for ds in datasets if isinstance(ds, dict)),
+            key=lambda d: 0 if d.get("kind") == "monthly" else 1,
+        )
+        for dataset in ordered:
+            candidates.append((str(host), dataset))
+    return candidates
+
+
+def _fetch_erddap_multi(
+    months: list[tuple[int, int]],
+    cfg: Any,
+    bbox: Sequence[float],
+    out_csv: str | Path,
+    erddap_cache_dir: Path,
+    audit_end_ym: tuple[int, int] | None = None,
+    *,
+    http_get: Callable[[str, float], bytes] | None = None,
+) -> dict[str, Any]:
+    """Multi-host/multi-dataset ERDDAP fetch with candidate selection.
+
+    Candidates are evaluated lazily (host-major, monthly before daily within a
+    host).  Evaluation stops at the first COMPLETE candidate.  If none is
+    complete, the candidate with the most valid needed months wins (ties keep
+    the earlier candidate).
+
+    The selected candidate alone supplies the CSV: datasets are never mixed.
+    A failed or worse refetch never replaces an existing valid CSV/sidecar.
+    """
+    candidates = _iter_candidates(cfg)
+    if not candidates:
+        # Legacy single-host configuration / MagicMock config: keep old path.
+        return _fetch_erddap(
+            months, cfg, bbox, out_csv, erddap_cache_dir, http_get=http_get
+        )
+
+    attempts: list[dict] = []
+    best_result: dict | None = None
+    best_n: int = -1
+
+    for host, dataset in candidates:
+        cand = _fetch_erddap_candidate(
+            months, host, dataset, cfg, bbox, erddap_cache_dir, audit_end_ym,
+            http_get=http_get,
+        )
+        attempts.append({
+            "host": host,
+            "dataset": dataset["id"],
+            "kind": dataset.get("kind", "monthly"),
+            "outcome_class": cand["outcome_class"],
+            "n_valid_months": cand["n_valid_months"],
+            "last_valid_month": cand["last_valid_month"],
+        })
+        if cand.get("is_complete"):
+            best_result = cand
+            break
+        if cand["n_valid_months"] > best_n:
+            best_n = cand["n_valid_months"]
+            best_result = cand
+
+    if best_result is None:
+        return {
+            "rows": [], "errors": [], "to_download": 0, "beyond": [],
+            "details": {
+                "attempts": attempts,
+                "selected": None,
+                "das_coverage_end": None,
+                "months_requested": len(months),
+                "months_retrieved": 0,
+                "months_unavailable_tail": len(months),
+                "incomplete_months": [],
+                "reused": False,
+            },
+        }
+
+    rows = list(best_result["rows"])
+    errors = list(best_result["errors"])
+    beyond = best_result.get("beyond", [])
+    selected_host = best_result["details"].get("host", "")
+    selected_dataset = best_result["details"].get("dataset", "")
+    selected_kind = best_result["details"].get("kind", "monthly")
+
+    # Tail and interior holes, computed from the selected candidate only.
+    valid_set = {(r["year"], r["month"]) for r in rows}
+    if valid_set:
+        last_valid_ym = max(valid_set)
+        tail_months = [ym for ym in months if ym > last_valid_ym]
+        months_unavailable_tail = len(tail_months)
+        incomplete = [ym for ym in months if ym <= last_valid_ym and ym not in valid_set]
+        # Months after the last valid month are unavailable upstream, not
+        # failures.  Drop their fetch errors and record them as "beyond".
+        errors = [
+            e for e in errors
+            if (int(e["year"]), int(e["month"])) <= last_valid_ym
+        ]
+        beyond = tail_months
+    else:
+        months_unavailable_tail = len(months)
+        incomplete = []
+
+    # Never replace a valid existing CSV/sidecar with a worse result.
+    old_meta = _read_meta_sidecar_full(Path(out_csv))
+    old_rows = _read_csv_rows(Path(out_csv))
+    old_dataset = None
+    if old_meta is not None and old_rows:
+        old_dataset = old_meta.get("dataset_id") or "chirps20GlobalMonthlyP05"
+    old_months = {(r["year"], r["month"]) for r in old_rows}
+    new_months = {(r["year"], r["month"]) for r in rows}
+    kept_existing = False
+    if old_rows and (not rows or not old_months.issubset(new_months)):
+        same_dataset = old_dataset is None or old_dataset == selected_dataset
+        if same_dataset or not rows:
+            # A failed refetch, or a genuinely worse result from the same
+            # dataset: keep the old files untouched and reuse their rows.
+            rows = old_rows
+            errors = []
+            beyond = []
+            kept_existing = True
+            selected_dataset = old_dataset or selected_dataset
+            if old_meta:
+                selected_host = old_meta.get("host") or selected_host
+                selected_kind = old_meta.get("kind") or selected_kind
+            valid_set = {(r["year"], r["month"]) for r in rows}
+            if valid_set:
+                last_valid_ym = max(valid_set)
+                months_unavailable_tail = len(
+                    [ym for ym in months if ym > last_valid_ym]
+                )
+                incomplete = [
+                    ym for ym in months if ym <= last_valid_ym and ym not in valid_set
+                ]
+            else:
+                months_unavailable_tail = len(months)
+                incomplete = []
+
+    if not kept_existing:
+        _write_csv(out_csv, rows)
+        _write_meta_sidecar(
+            Path(out_csv), beyond, dataset_id=selected_dataset,
+            host=selected_host, kind=selected_kind,
+        )
+
+    details = {
+        "attempts": attempts,
+        "selected": {
+            "host": selected_host,
+            "dataset": selected_dataset,
+            "kind": selected_kind,
+        },
+        "das_coverage_end": best_result["details"].get("das_coverage_end"),
+        "months_requested": len(months),
+        "months_retrieved": len(rows),
+        "months_unavailable_tail": months_unavailable_tail,
+        "incomplete_months": [
+            {"year": ym[0], "month": ym[1]} for ym in incomplete
+        ],
+        "reused": bool(kept_existing),
+        "last_valid_month": (
+            "%04d-%02d" % max(valid_set) if valid_set else None
+        ),
+    }
+
+    return {
+        "rows": rows,
+        "errors": errors + [
+            {"year": ym[0], "month": ym[1], "error": "internal_hole"}
+            for ym in incomplete
+        ],
+        "to_download": 0,
+        "details": details,
+        "beyond": beyond,
+    }
+
+
 # ===========================================================================
-# Local method (unchanged behaviour from Phase 1)
+# ===========================================================================
 # ===========================================================================
 
 def _local_candidates(local_dir: Path, year: int, month: int) -> list[Path]:
@@ -905,12 +1594,15 @@ def fetch_chirps_monthly(
 
     if method == "erddap":
         erddap_cache_dir = Path(external_dir).parent / "chirps_erddap"
-        return _fetch_erddap(
+        end = window[-1] if len(window) else None
+        audit_end_ym = (int(end.year), int(end.month)) if end is not None else None
+        return _fetch_erddap_multi(
             selected,
             cfg,
             bbox,
             out_csv,
             erddap_cache_dir,
+            audit_end_ym=audit_end_ym,
             http_get=http_get,
         )
     elif method == "local" or cfg.chirps_local_dir:
@@ -952,13 +1644,22 @@ def run_chirps(
         start, end = window
         required_months = set(chirps_months_needed(window, cfg))
 
-        # Reuse existing CSV only if it's complete: has >=1 row and contains
-        # all required months minus those known to be beyond coverage.
+        # Reuse existing CSV only if it's complete and was produced by a
+        # dataset that is still configured.  Datasets are never mixed.
+        configured_ids = _configured_dataset_ids(cfg)
         if paths.chirps_csv.is_file() and not overwrite:
             csv_months = _read_csv_months(paths.chirps_csv)
-            sidecar_beyond = _read_meta_sidecar(paths.chirps_csv)
-            
-            if csv_months is not None and sidecar_beyond is not None:
+            sidecar_beyond, sidecar_dataset_id = _read_meta_sidecar(paths.chirps_csv)
+            # Old sidecars without dataset_id are treated as monthly chirps20GlobalMonthlyP05.
+            if sidecar_dataset_id is None and sidecar_beyond is not None:
+                sidecar_dataset_id = "chirps20GlobalMonthlyP05"
+            dataset_still_configured = (
+                sidecar_dataset_id is not None
+                and sidecar_dataset_id in configured_ids
+            )
+
+            if (csv_months is not None and sidecar_beyond is not None
+                    and dataset_still_configured):
                 expected_months = required_months - set(sidecar_beyond)
                 if csv_months >= expected_months and len(csv_months) > 0:
                     # CSV is complete — reuse it.
@@ -966,6 +1667,18 @@ def run_chirps(
                     n_rows = len(rows_in_csv)
                     first_month = "%04d-%02d" % rows_in_csv[0] if n_rows > 0 else None
                     last_month = "%04d-%02d" % rows_in_csv[-1] if n_rows > 0 else None
+                    reuse_warnings: list[str] = []
+                    if n_rows > 0 and sidecar_dataset_id:
+                        tail = [
+                            ym for ym in required_months
+                            if ym > rows_in_csv[-1]
+                        ]
+                        if tail:
+                            reuse_warnings.append(
+                                "CHIRPS rainfall unavailable after %s from %s; "
+                                "rainfall columns for later seasons are blank."
+                                % (last_month, sidecar_dataset_id)
+                            )
                     return {
                         "status": "ok",
                         "error": None,
@@ -977,7 +1690,9 @@ def run_chirps(
                             "n_rows": n_rows,
                             "first_month": first_month,
                             "last_month": last_month,
+                            "dataset_id": sidecar_dataset_id,
                         },
+                        "_warnings": reuse_warnings,
                     }
             # CSV or sidecar missing/incomplete — refetch below.
 
@@ -1018,10 +1733,35 @@ def run_chirps(
         details = dict(result.get("details") or {})
         details["csv"] = str(paths.chirps_csv)
 
-        # Build coverage-gap warning (non-empty when months fall after
-        # time_coverage_end; only the erddap method populates "beyond").
+        # Build coverage-gap warning (non-empty when months fall after the last
+        # valid month).  This reaches manifest["warnings"] through the adapter's
+        # "_warnings" channel collected by acquisition.py.
         warnings_out: list[str] = []
-        if beyond:
+        sorted_rows_for_warning = sorted(
+            rows, key=lambda r: (r["year"], r["month"])
+        )
+        last_valid_month = None
+        if sorted_rows_for_warning:
+            last_valid_month = "%04d-%02d" % (
+                sorted_rows_for_warning[-1]["year"],
+                sorted_rows_for_warning[-1]["month"],
+            )
+        else:
+            last_valid_month = details.get("last_valid_month")
+        selected_info = details.get("selected") or {}
+        selected_dataset = (
+            selected_info.get("dataset") if isinstance(selected_info, dict) else None
+        )
+        tail_count = details.get("months_unavailable_tail")
+        if tail_count is None:
+            tail_count = len(beyond)
+        if tail_count and last_valid_month and selected_dataset:
+            warnings_out.append(
+                "CHIRPS rainfall unavailable after %s from %s; "
+                "rainfall columns for later seasons are blank."
+                % (last_valid_month, selected_dataset)
+            )
+        elif beyond:
             cov_end = details.get("coverage_end") or "unknown"
             warnings_out.append(
                 "CHIRPS rainfall unavailable after %s; "

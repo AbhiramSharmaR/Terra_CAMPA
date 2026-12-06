@@ -541,7 +541,7 @@ def make_trajectory_chart(
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_name(target.name + ".tmp.png")
         try:
-            figure.savefig(temporary, dpi=110)
+            figure.savefig(temporary, dpi=110, format="png")
             os.replace(temporary, target)
         finally:
             if temporary.exists():
@@ -731,7 +731,7 @@ def make_inference_chart(
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_name(target.name + ".tmp.png")
         try:
-            figure.savefig(temporary, dpi=110)
+            figure.savefig(temporary, dpi=110, format="png")
             os.replace(temporary, target)
         finally:
             if temporary.exists():
@@ -940,7 +940,7 @@ def make_changes_chart(
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_name(target.name + ".tmp.png")
         try:
-            figure.savefig(temporary, dpi=110)
+            figure.savefig(temporary, dpi=110, format="png")
             os.replace(temporary, target)
         finally:
             if temporary.exists():

@@ -266,29 +266,49 @@ year,month,precip_mm,n_pixels,source
 * `precip_mm`: float, 4 decimal places; mean over the CHIRPS cells selected for
   the plot (see below). NaN / −9999 values are excluded before averaging.
 * `n_pixels`: integer; number of valid CHIRPS cells used in the mean.
-* `source`: string; for the `erddap` method this is always
-  `"CHIRPS-2.0 monthly via NOAA ERDDAP chirps20GlobalMonthlyP05"`.
-  For `local` it is `"local:<filename>"`. For `chc_tif` it is
+* `source`: provenance label. For an ERDDAP monthly candidate it is the fixed
+  label `"CHIRPS-2.0 monthly via NOAA ERDDAP chirps20GlobalMonthlyP05"`. For an
+  ERDDAP daily candidate it is `"<dataset_id> daily summed to monthly"`. For
+  `local` it is `"local:<filename>"`. For `chc_tif` it is
   `"download:<filename>"`.
 
 Rows are sorted by `(year, month)`. Written with `lineterminator="\n"`.
+
+Each CSV has a sidecar `rainfall/chirps_monthly.csv.meta.json` recording
+`beyond` plus the selected `dataset_id`, `host` and `kind`. The sidecar is used
+to reuse a CSV only when its dataset is still configured; datasets are never
+mixed in one CSV.
 
 Phase 2 additionally requests the 12 calendar months immediately before the
 acquisition-window start. They make the previous calendar-year monsoon
 available for `rain_prev_monsoon_mm` in the annual summary. A Phase 1 CSV that
 lacks those months is therefore considered incomplete and is refetched; the
-sidecar and within-coverage rules are unchanged.
+sidecar and coverage rules are unchanged.
 
 ### CHIRPS configuration keys (additive — not cache-breaking)
 
-The three ERDDAP-specific config keys are **outside** `_ACQUISITION_FIELDS` and
+The ERDDAP-specific config keys are **outside** `_ACQUISITION_FIELDS` and
 therefore do **not** change the acquisition fingerprint or the cache key:
 
 | Key | Default | In fingerprint? | Notes |
 |---|---|---|---|
-| `chirps_method` | `"erddap"` | ✗ | `"erddap"`, `"local"`, or `"chc_tif"` |
-| `chirps_erddap_url` | `"https://coastwatch.pfeg.noaa.gov/erddap/griddap/chirps20GlobalMonthlyP05"` | ✗ | griddap base URL |
-| `chirps_erddap_variable` | `"precip"` | ✗ | griddap variable name |
+| `chirps_method` | `"erddap"` | no | `"erddap"`, `"local"`, or `"chc_tif"` |
+| `chirps_erddap_hosts` | `("https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap")` | no | Hosts tried in order |
+| `chirps_erddap_datasets` | monthly P05 and daily P05 | no | Per-host candidates; `kind` is `"monthly"` or `"daily"` |
+| `chirps_erddap_url` | `"https://coastwatch.pfeg.noaa.gov/erddap/griddap/chirps20GlobalMonthlyP05"` | no | Legacy single-host fallback URL |
+| `chirps_erddap_variable` | `"precip"` | no | Legacy fallback variable; per-dataset `variable` wins |
+
+The default dataset entries are
+`{"id": "chirps20GlobalMonthlyP05", "kind": "monthly", "variable": "precip"}`
+and
+`{"id": "chirps20GlobalDailyP05", "kind": "daily", "variable": "precip"}`.
+The default candidate order is host-major, monthly before daily within each
+host:
+
+1. `coastwatch.pfeg.noaa.gov` + `chirps20GlobalMonthlyP05`
+2. `coastwatch.pfeg.noaa.gov` + `chirps20GlobalDailyP05`
+3. `upwell.pfeg.noaa.gov` + `chirps20GlobalMonthlyP05`
+4. `upwell.pfeg.noaa.gov` + `chirps20GlobalDailyP05`
 
 The existing keys (`chirps_enabled`, `chirps_url_template`, `chirps_local_dir`,
 `chirps_climatology_start_year`, `chirps_climatology_end_year`) remain in the
@@ -301,32 +321,42 @@ manifest includes:
 
 ```json
 {
-  "method": "erddap",
-  "erddap_url": "https://coastwatch.pfeg.noaa.gov/erddap/griddap/chirps20GlobalMonthlyP05",
-  "variable": "precip",
-  "coverage_end": "2025-02-01T00:00:00Z",
+  "attempts": [
+    {"host": "https://coastwatch.pfeg.noaa.gov/erddap",
+     "dataset": "chirps20GlobalMonthlyP05", "kind": "monthly",
+     "outcome_class": "complete", "n_valid_months": 16,
+     "last_valid_month": "2025-02"}
+  ],
+  "selected": {"host": "https://coastwatch.pfeg.noaa.gov/erddap",
+               "dataset": "chirps20GlobalMonthlyP05", "kind": "monthly"},
+  "das_coverage_end": "2025-02-01T00:00:00Z",
   "months_requested": 16,
   "months_retrieved": 16,
-  "months_beyond_coverage": [],
-  "cells_used": [{"lat": 12.875, "lon": 77.625}],
-  "nearest_cell_fallback": false,
-  "retrieved_utc": "2026-01-01T00:00:00Z",
-  "missing_months": [],
+  "months_unavailable_tail": 0,
+  "incomplete_months": [],
+  "last_valid_month": "2025-02",
+  "reused": false,
+  "n_rows": 16,
+  "first_month": "2023-11",
+  "last_month": "2025-02",
   "csv": "…/rainfall/chirps_monthly.csv"
 }
 ```
 
-`months_beyond_coverage` lists `{year, month}` objects for months that fall
-after `coverage_end`; these are **not** errors and do not affect `status`.
+`months_unavailable_tail` counts required months after the selected
+candidate's last valid month. Those months are not errors and do not affect
+`status`. `incomplete_months` lists gaps at or before the last valid month;
+each becomes an `internal_hole` error and makes the source status `"failed"`.
+`attempts` records every candidate tried, including its outcome class.
 
 ### Limitations and known constraints
 
-* **ERDDAP mirror stale after 2025-02**: `time_coverage_end = 2025-02-01T00:00:00Z`
-  as of last verified check. Months after that are silently excluded; a warning
-  is written to `manifest.warnings`:
-  `"CHIRPS rainfall unavailable after <date>; rainfall adjustment cannot cover those seasons."`
+* **Coverage metadata is not proof of data**: a `.das` `time_coverage_end` may
+  be stale or may not match the values actually available. The adapter validates
+  fetched values and selects the candidate with the most valid needed months.
 * **CHIRPS v2 production ends after December 2026**. CHIRPS v3 is not
-  integrated in Phase 1.
+  integrated in Phase 1. Months after the last valid observation are omitted
+  from the CSV and reported as unavailable, not as failures.
 * The `chc_tif` method downloads from `data.chc.ucsb.edu`, which has been
   observed to return HTTP 404 (older months) and HTTP 403 (recent months) for
   automated requests. It aborts after 3 consecutive 4xx responses. Use
@@ -385,21 +415,28 @@ Example: [`examples/acquisition_manifest.example.json`](examples/acquisition_man
   failure.
 * WorldCover, Sentinel-1, CHIRPS and Hansen failures are NON-FATAL. Each adapter
   returns `{"status": "failed", "error": "<Type>: <message>", ...}`, the
-  orchestration continues, and a warning is appended to the manifest. A partial
-  CHIRPS month failure therefore records `status: "failed"` while keeping the
-  months that did succeed in `rainfall/chirps_monthly.csv`.
-* **CHIRPS beyond-coverage months are not failures.** When `chirps_method ==
-  "erddap"`, months after `time_coverage_end` are skipped without a request.
-  They are recorded in `details.months_beyond_coverage` and a warning is added
-  to `manifest.warnings`. The source status remains `"ok"` as long as no
-  within-coverage month fails. Only within-coverage failures set
-  `status: "failed"`.
-* HTTP 4xx responses from ERDDAP trigger immediate failure (no retry). HTTP
+  orchestration continues, and a warning is appended to the manifest. For
+  CHIRPS, the rows that did succeed remain in `rainfall/chirps_monthly.csv`;
+  interior gaps are reported as `internal_hole` errors.
+* **CHIRPS months after the last valid month are not failures.** They are
+  counted in `details.months_unavailable_tail`, omitted from the CSV, and
+  produce a warning in `manifest.warnings`:
+  `"CHIRPS rainfall unavailable after <YYYY-MM> from <dataset_id>; rainfall
+  columns for later seasons are blank."` The source status remains `"ok"` when
+  only tail months are unavailable. A gap at or before the last valid month is
+  an `internal_hole` error and makes the selected result fail.
+* Candidate selection does not mix datasets. A failed candidate can be
+  superseded by a later complete or better candidate; only the selected
+  candidate's errors affect the source status.
+* HTTP 4xx responses from an ERDDAP candidate trigger immediate failure of that
+  candidate (no retry); a missing dataset advances to the next candidate. HTTP
   5xx and network errors are retried up to 3 times with exponential backoff.
   The `chc_tif` method aborts after 3 consecutive 4xx responses.
 * Requested sources that succeed are reused on a later run unless `overwrite`
-  is set. Requested sources that failed are retried; successful sources are
-  reused.
+  is set. CHIRPS reuse additionally requires a sidecar whose `dataset_id` is
+  still configured and a CSV complete for the requested months minus the
+  sidecar's beyond months. A failed or worse refetch never replaces an existing
+  valid CSV/sidecar. Requested sources that failed are retried.
 * Sources not requested are recorded as `status: "skipped"` with
   `details.reason = "not requested"`.
 
@@ -1291,3 +1328,64 @@ CLI: `python -m src.audit.validation.run_suite`.
 * All runs use one polygon, so reps vary only injection placement, date and
   noise.
 * Thresholds are uncalibrated starting values.
+
+
+## CHIRPS Rainfall Sources (Fix 4)
+
+### Source Catalogue
+
+The adapter queries these candidates in order (host-major, monthly before
+daily within each host):
+
+1. `https://coastwatch.pfeg.noaa.gov/erddap` — `chirps20GlobalMonthlyP05`
+   (monthly, `precip` mm/month)
+2. `https://coastwatch.pfeg.noaa.gov/erddap` — `chirps20GlobalDailyP05`
+   (daily, `precip` mm/day, summed to calendar-month totals)
+3. `https://upwell.pfeg.noaa.gov/erddap` — `chirps20GlobalMonthlyP05`
+4. `https://upwell.pfeg.noaa.gov/erddap` — `chirps20GlobalDailyP05`
+
+Configured via `chirps_erddap_hosts` and `chirps_erddap_datasets` in
+`AuditConfig`. These fields are **not** part of the acquisition fingerprint.
+
+### Error Classes
+
+| Class | Trigger |
+|---|---|
+| `host_unreachable` | connection refused, DNS, timeout, TLS (retried 3x) |
+| `dataset_unavailable` | HTTP 404 body contains `unknown datasetID` (never retried) |
+| `no_results` | other HTTP 404 or empty response |
+| `no_valid_values` | rows returned but all values are -9999 or missing |
+| `http_5xx` | HTTP 5xx (retried 3x) |
+| `http_4xx_other` | HTTP 4xx that is not 404 |
+
+### Candidate Selection
+
+A candidate is **complete** only when every needed month up to the audit end
+month has a valid value. The adapter stops at the first complete candidate.
+If none is complete, the candidate with the most valid needed months is used.
+Ties go to the earlier candidate.
+
+### Daily-to-Monthly Aggregation
+
+For daily datasets, monthly totals are computed by summing all valid
+mm/day values within a calendar month. A month is accepted only when every
+day of that month is present and finite. An incomplete month is unavailable;
+if it falls before the last valid month it is recorded as an `internal_hole`
+and fails the selected result.
+
+**No dataset mixing**: all CSV months must come from the selected dataset.
+
+### Coverage-Metadata Caveat
+
+`.das` coverage metadata cannot be trusted as proof that valid observations
+exist. The adapter validates actual values after fetching.
+
+### Cache Keys
+
+The cell cache key includes the dataset ID, not the host. Old sidecars
+without a `dataset_id` field are treated as `chirps20GlobalMonthlyP05`.
+
+### Production End Dates
+
+- CHIRPS v2 production ends after December 2026.
+- CHIRPS v3 is not integrated into this adapter.

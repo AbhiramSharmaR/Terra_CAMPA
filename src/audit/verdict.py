@@ -131,15 +131,42 @@ def _phase_mode(audit_result: Mapping[str, Any]) -> str:
 
 
 def _complete_post_seasons(audit_result: Mapping[str, Any]) -> list[dict]:
-    """Return the list of complete post-planting inference season rows."""
+    """Return the list of complete post-planting inference season rows.
+
+    A season is considered complete when ``complete`` is explicitly ``True``
+    OR when the field is absent (the Phase 3 writer omits it; absence means
+    the season was produced and recorded, i.e. complete).
+
+    A season is baseline when ``is_baseline`` is explicitly ``True``.  When
+    the field is absent, ``years_since_planting`` > 0 (or its absence) means
+    post-planting.  Rows with ``years_since_planting <= 0`` or
+    ``is_baseline=True`` are excluded.
+    """
     inference = audit_result.get("inference")
     if not isinstance(inference, Mapping):
         return []
     seasons = inference.get("seasons") or []
-    return [
-        s for s in seasons
-        if isinstance(s, Mapping) and s.get("complete") and not s.get("is_baseline", False)
-    ]
+    result = []
+    for s in seasons:
+        if not isinstance(s, Mapping):
+            continue
+        # Explicit False means incomplete; True or absent means complete.
+        complete_flag = s.get("complete")
+        if complete_flag is False:
+            continue
+        # Explicit True means baseline; False or absent means post-planting.
+        if s.get("is_baseline") is True:
+            continue
+        # If years_since_planting is present and <= 0 it is a baseline season.
+        ysp = s.get("years_since_planting")
+        if ysp is not None:
+            try:
+                if float(ysp) <= 0.0:
+                    continue
+            except (TypeError, ValueError):
+                pass
+        result.append(s)
+    return result
 
 
 def _latest_did_row(post_seasons: list[dict]) -> dict | None:
@@ -148,26 +175,45 @@ def _latest_did_row(post_seasons: list[dict]) -> dict | None:
     return post_seasons[-1]
 
 
+def _placebo_p95_for_season(stats: Mapping[str, Any]) -> float | None:
+    """Read the p95 of the placebo DiD distribution for one season.
+
+    Real data shape (Phase 3+): ``stats.robust.p95``
+    Legacy synthetic shape:     ``stats.q95``
+
+    Returns None when both are absent; that means the statistic is genuinely
+    missing and callers must emit "robust placebo statistics are missing".
+    """
+    if not isinstance(stats, Mapping):
+        return None
+    # Preferred: robust sub-dict produced by Phase 3 writer
+    robust = stats.get("robust")
+    if isinstance(robust, Mapping):
+        p95 = _as_float(robust.get("p95"))
+        if p95 is not None:
+            return p95
+    # Legacy fallback for synthetic test data that sets q95 directly
+    return _as_float(stats.get("q95"))
+
+
 def _placebo_q95(audit_result: Mapping[str, Any]) -> float | None:
-    """Return the placebo q95 DiD from placebo_summary.json reference if available."""
-    # The placebo summary is embedded in inference.placebo.seasons.
+    """Return the placebo p95 from the most recent available season."""
     inference = audit_result.get("inference")
     if not isinstance(inference, Mapping):
         return None
     placebo = inference.get("placebo")
     if not isinstance(placebo, Mapping):
         return None
-    # Aggregate across all season q95 values.
     seasons = placebo.get("seasons") or {}
-    q95_values = []
+    p95_values = []
     for _year, stats in (seasons.items() if isinstance(seasons, Mapping) else []):
         if isinstance(stats, Mapping) and stats.get("available"):
-            q95 = _as_float(stats.get("q95"))
-            if q95 is not None:
-                q95_values.append(q95)
-    if not q95_values:
+            p95 = _placebo_p95_for_season(stats)
+            if p95 is not None:
+                p95_values.append(p95)
+    if not p95_values:
         return None
-    return max(q95_values)
+    return max(p95_values)
 
 
 def _encroachment_polygons(audit_result: Mapping[str, Any]) -> list[dict]:
@@ -270,18 +316,27 @@ def _check_g1(
     if not passed_base:
         reasons.append("baseline reliability is %r (expected 'ok')" % reliability)
 
-    # G1.4: at least one complete post-planting season
+    # G1.4: at least one complete post-planting season; also check the minimum
+    # required for the P1 path so the gate message is exact.
     post_seasons = _complete_post_seasons(audit_result)
-    has_post = len(post_seasons) > 0
+    min_post = int(getattr(cfg, "verdict_min_post_seasons", 2))
+    n_post = len(post_seasons)
+    has_post = n_post >= 1
+    has_min_post = n_post >= min_post
     trace.append(_trace_entry(
         "G1_has_post_seasons",
-        has_post,
-        "n_complete_post_seasons=%d" % len(post_seasons),
-        value=len(post_seasons),
+        has_min_post,
+        "n_complete_post_seasons=%d, min_required=%d" % (n_post, min_post),
+        value=n_post,
         source_key="inference.seasons",
     ))
     if not has_post:
-        reasons.append("no complete post-planting seasons")
+        reasons.append("no complete post-planting season")
+    elif not has_min_post:
+        reasons.append(
+            "only %d complete post-planting season(s); at least %d are required"
+            % (n_post, min_post)
+        )
 
     # G1.5: geometry not heavily repaired
     repairs = boundary.get("repairs_applied") or []
@@ -553,14 +608,16 @@ def _check_p1(
             % ("%.3f" % ci_low if ci_low is not None else "n/a")
         )
 
-    # P1.4: placebo q95 — on_track impossible without it
+    # P1.4: placebo p95 (robust) — on_track impossible without it
     inference = audit_result.get("inference") or {}
     placebo = inference.get("placebo") or {}
     placebo_seasons = placebo.get("seasons") or {}
     latest_year = str((latest_row or {}).get("season_year", ""))
     placebo_stats = (placebo_seasons.get(latest_year) or {}) if isinstance(placebo_seasons, Mapping) else {}
     placebo_available = bool(placebo_stats.get("available"))
-    placebo_q95_val = _as_float(placebo_stats.get("q95"))
+    # Read p95 from robust sub-dict (real data) or q95 (legacy synthetic).
+    placebo_q95_val = _placebo_p95_for_season(placebo_stats) if placebo_stats else None
+    placebo_stats_present = placebo_q95_val is not None
 
     if not placebo_available:
         trace.append(_trace_entry(
@@ -570,24 +627,34 @@ def _check_p1(
             source_key="inference.placebo.seasons",
         ))
         failing.append("placebo is unavailable for the latest season; on_track requires it")
+    elif not placebo_stats_present:
+        trace.append(_trace_entry(
+            "P1_placebo_available",
+            False,
+            "robust placebo statistics are missing from the result for season %s" % latest_year,
+            source_key="inference.placebo.seasons.%s.robust.p95" % latest_year,
+        ))
+        failing.append(
+            "robust placebo statistics are missing from the result for season %s"
+            % latest_year
+        )
     else:
         above_placebo = (
             latest_did is not None
-            and placebo_q95_val is not None
             and latest_did > placebo_q95_val
         )
         trace.append(_trace_entry(
             "P1_above_placebo_q95",
             above_placebo,
-            "did=%s, placebo_q95=%s"
-            % (latest_did, placebo_q95_val),
-            value={"did": latest_did, "placebo_q95": placebo_q95_val},
-            source_key="inference.placebo.seasons.%s.q95" % latest_year,
+            "did=%.4f, placebo_p95=%.4f"
+            % (latest_did if latest_did is not None else float("nan"), placebo_q95_val),
+            value={"did": latest_did, "placebo_p95": placebo_q95_val},
+            source_key="inference.placebo.seasons.%s.robust.p95" % latest_year,
         ))
         if not above_placebo:
             failing.append(
-                "latest DiD %s is not above placebo q95 %s"
-                % (latest_did, placebo_q95_val)
+                "latest DiD %.4f is not above placebo p95 %.4f"
+                % (latest_did if latest_did is not None else float("nan"), placebo_q95_val)
             )
 
     # P1.5: positive_share >= 0.66
@@ -732,7 +799,8 @@ def _compute_confidence(
         pstats = placebo_seasons.get(last_year) or {}
         if pstats.get("available"):
             checks_applicable += 1
-            q95 = _as_float(pstats.get("q95"))
+            # Use robust.p95 (real data) or legacy q95 (synthetic)
+            q95 = _placebo_p95_for_season(pstats)
             if state == "on_track" and latest_did is not None and q95 is not None and latest_did > q95:
                 checks_agree += 1
             elif state != "on_track":
@@ -854,7 +922,14 @@ def run_verdict(
     if g1_failures:
         state = "needs_field_verification"
         reasons = g1_failures
+        # G1-decided outcomes have null confidence — the data is insufficient
+        # to score evidence strength.
+        confidence = None
+        conf_label = "not_applicable"
+        data_quality_score = None
+        data_sufficiency = {"passed": False, "failed_gates": list(g1_failures)}
     else:
+        data_sufficiency = {"passed": True, "failed_gates": []}
         # --- N1 direct loss ---
         n1_met = _check_n1(audit_result, cfg, trace, evidence)
         if n1_met:
@@ -870,9 +945,20 @@ def run_verdict(
                 state = "needs_field_verification"
                 reasons = p1_failures if p1_failures else ["mixed or insufficient evidence"]
 
-    confidence, conf_label = _compute_confidence(
-        state, audit_result, cfg, post_seasons, rain_flag, evidence
-    )
+        if state == "needs_field_verification":
+            # D1 path: conflicting evidence; confidence is not meaningful
+            confidence = None
+            conf_label = "not_applicable"
+            # Still compute data_quality_score for transparency
+            _conf_raw, _ = _compute_confidence(
+                state, audit_result, cfg, post_seasons, rain_flag, evidence
+            )
+            data_quality_score = round(_conf_raw, 4)
+        else:
+            confidence, conf_label = _compute_confidence(
+                state, audit_result, cfg, post_seasons, rain_flag, evidence
+            )
+            data_quality_score = None
 
     headline = _make_headline(state, phase_mode, reasons, post_seasons)
 
@@ -910,6 +996,18 @@ def run_verdict(
         "n_post_seasons": len(post_seasons),
     }
 
+    # Evidence summary: count how many evidence items lean each way.
+    n_on_track = sum(1 for e in evidence if e.get("supports") == "on_track")
+    n_non_compliant = sum(1 for e in evidence if e.get("supports") == "non_compliant")
+    n_uncertain = sum(1 for e in evidence if e.get("supports") not in ("on_track", "non_compliant"))
+    evidence_summary = {
+        "n_supporting_on_track": n_on_track,
+        "n_supporting_non_compliant": n_non_compliant,
+        "n_uncertain": n_uncertain,
+    }
+    if data_quality_score is not None:
+        evidence_summary["data_quality_score"] = data_quality_score
+
     limitations = [
         "All verdict thresholds are uncalibrated starting values.",
         "Confidence score is a heuristic evidence-strength measure, not a probability.",
@@ -937,6 +1035,8 @@ def run_verdict(
         "evidence": evidence,
         "decision_trace": trace,
         "data_quality": data_quality,
+        "data_sufficiency": data_sufficiency,
+        "evidence_summary": evidence_summary,
         "thresholds_used": thresholds_used,
         "limitations": limitations,
     }

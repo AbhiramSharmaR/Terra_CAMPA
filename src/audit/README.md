@@ -73,10 +73,11 @@ data/audit/<plot_id>/
     worldcover/worldcover_gs.tif
     s1/index.json + s1/<scene_id>.tif
     rainfall/chirps_monthly.csv
+    rainfall/chirps_monthly.csv.meta.json
     hansen/hansen_gfc.tif
     acquisition_manifest.json
 data/audit/_external/chirps/           (chc_tif method: global tif.gz downloads)
-data/audit/_external/chirps_erddap/    (erddap method: per-cell per-month JSON cache)
+data/audit/_external/chirps_erddap/    (erddap method: per-dataset per-cell per-month JSON cache)
 ```
 
 `<key16>` is the first 16 hex characters of the full SHA-256 cache key. The
@@ -99,10 +100,14 @@ its presence is the completion marker. Everything under `data/` is git-ignored.
    * ESA WorldCover remapped to GeoSpectra classes (non-fatal).
    * Sentinel-1 RTC linear gamma0 power (non-fatal).
    * CHIRPS monthly rainfall (non-fatal).
-     Default method ``erddap``: fetches from NOAA ERDDAP griddap
-     ``chirps20GlobalMonthlyP05``.  One HTTP request per contiguous time range
-     per cell; months beyond ``time_coverage_end`` are skipped without failure.
-     Cell-level results are cached under
+     Default method ``erddap`` tries configured hosts and datasets in order
+     (monthly P05 before daily P05 per host). The first complete candidate
+     wins; otherwise the candidate with the most valid needed months is used.
+     A daily dataset is summed to calendar-month totals only when every day of
+     that month is present and valid. One selected dataset supplies the whole
+     CSV; datasets are never mixed. Months after the last valid month are
+     omitted and warned as unavailable, while interior gaps are errors.
+     Cell-level results are cached per dataset under
      ``data/audit/_external/chirps_erddap/``.
      Method ``local`` reads pre-downloaded ``.tif/.tif.gz`` from
      ``chirps_local_dir`` (unchanged from Phase 1).
@@ -128,16 +133,18 @@ acquisition window, grid, acquisition fingerprint and `max_scenes`.
 |---|---|---|---|
 | `chirps_enabled` | `true` | ✓ | Disable CHIRPS entirely |
 | `chirps_method` | `"erddap"` | ✗ | Fetch method: `erddap`, `local`, `chc_tif` |
-| `chirps_erddap_url` | `"https://coastwatch.pfeg.noaa.gov/erddap/griddap/chirps20GlobalMonthlyP05"` | ✗ | ERDDAP base URL |
-| `chirps_erddap_variable` | `"precip"` | ✗ | ERDDAP variable name |
+| `chirps_erddap_hosts` | coastwatch, then upwell | ✗ | Hosts tried in order |
+| `chirps_erddap_datasets` | monthly P05, daily P05 | ✗ | Per-host candidates; `kind` is monthly/daily |
+| `chirps_erddap_url` | monthly P05 URL | ✗ | Legacy single-host fallback URL |
+| `chirps_erddap_variable` | `"precip"` | ✗ | Legacy fallback variable; per-dataset `variable` wins |
 | `chirps_url_template` | CHC URL with `{year}`/`{month:02d}` | ✓ | Used by `chc_tif` method |
 | `chirps_local_dir` | `null` | ✓ | Local `.tif/.tif.gz` directory for `local` method |
 | `chirps_climatology_start_year` | `2011` | ✓ | First year of rainfall climatology |
 | `chirps_climatology_end_year` | `2020` | ✓ | Last year (inclusive) of rainfall climatology |
 
-The three ERDDAP-specific keys (`chirps_method`, `chirps_erddap_url`,
-`chirps_erddap_variable`) are **not** in the acquisition fingerprint and do not
-invalidate existing caches.
+The ERDDAP-specific keys (`chirps_method`, `chirps_erddap_hosts`,
+`chirps_erddap_datasets`, `chirps_erddap_url`, `chirps_erddap_variable`) are
+**not** in the acquisition fingerprint and do not invalidate existing caches.
 
 ## Phase 2 analysis
 
@@ -399,13 +406,14 @@ validated examples in `examples/`:
 * Real-data acquisition paths (Planetary Computer STAC assets, CHIRPS URL
   format, Hansen remote windows, odc-stac single-item loads) are implemented
   but were not exercised against the network during this phase.
-* **CHIRPS ERDDAP mirror is stale after 2025-02**: the NOAA ERDDAP dataset
-  `chirps20GlobalMonthlyP05` has `time_coverage_end = 2025-02-01T00:00:00Z`
-  as of the last verified check. Months after that date are automatically
-  recorded as beyond-coverage and excluded from the rainfall CSV without
-  causing a failure. The warning
-  `"CHIRPS rainfall unavailable after <date>; rainfall adjustment cannot cover
-  those seasons."` is written to the manifest.
+* **CHIRPS coverage metadata is not proof of data**: `.das` time coverage end
+  dates can be stale and may not match the values actually available. The
+  adapter validates fetched values and selects the candidate with the most
+  valid needed months. Months after the last valid month are omitted from the
+  CSV and warned as unavailable without causing a failure; interior gaps are
+  errors. The warning is
+  `"CHIRPS rainfall unavailable after <YYYY-MM> from <dataset_id>; rainfall
+  columns for later seasons are blank."`
 * **CHIRPS v2 production ends after December 2026**: CHIRPS v2.0 is the final
   version; production is scheduled to end after December 2026. CHIRPS v3 is
   not integrated in Phase 1.

@@ -85,10 +85,10 @@ def main() -> int:
     fig.tight_layout()
 
     out_dir = os.path.dirname(out_path) or "."
-    fd, tmp = tempfile.mkstemp(dir=out_dir, prefix=".valchart_", suffix=".png.tmp")
+    fd, tmp = tempfile.mkstemp(dir=out_dir, prefix=".valchart_", suffix=".tmp.png")
     os.close(fd)
     try:
-        fig.savefig(tmp, dpi=100, bbox_inches="tight")
+        fig.savefig(tmp, dpi=100, bbox_inches="tight", format="png")
         plt.close(fig)
         os.replace(tmp, out_path)
     except Exception as exc:

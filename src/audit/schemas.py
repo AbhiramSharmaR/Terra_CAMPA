@@ -828,10 +828,13 @@ def validate_audit_result(payload: Mapping[str, Any]) -> list[str]:
                     % ", ".join(VERDICT_STATES)
                 )
             confidence = verdict.get("confidence")
-            if not isinstance(confidence, (int, float)) or isinstance(confidence, bool):
-                problems.append("AuditResult.verdict.confidence must be numeric.")
-            elif not 0.0 <= float(confidence) <= 1.0:
-                problems.append("AuditResult.verdict.confidence must be in [0, 1].")
+            # confidence is null (None) when the verdict is decided by G1 gates
+            # (data-sufficiency failure); numeric otherwise.
+            if confidence is not None:
+                if not isinstance(confidence, (int, float)) or isinstance(confidence, bool):
+                    problems.append("AuditResult.verdict.confidence must be numeric or null.")
+                elif not 0.0 <= float(confidence) <= 1.0:
+                    problems.append("AuditResult.verdict.confidence must be in [0, 1].")
             if verdict.get("phase_mode") not in PHASE_MODES:
                 problems.append(
                     "AuditResult.verdict.phase_mode must be one of %s."
@@ -852,9 +855,9 @@ def validate_audit_result(payload: Mapping[str, Any]) -> list[str]:
                             )
             # Phase 5A additive verdict keys
             if "confidence_label" in verdict:
-                if verdict["confidence_label"] not in ("low", "medium", "high"):
+                if verdict["confidence_label"] not in ("low", "medium", "high", "not_applicable"):
                     problems.append(
-                        "AuditResult.verdict.confidence_label must be 'low', 'medium' or 'high'."
+                        "AuditResult.verdict.confidence_label must be 'low', 'medium', 'high' or 'not_applicable'."
                     )
             if "reasons" in verdict and not isinstance(verdict["reasons"], list):
                 problems.append("AuditResult.verdict.reasons must be a list.")
