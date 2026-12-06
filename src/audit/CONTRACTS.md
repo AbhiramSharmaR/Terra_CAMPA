@@ -410,9 +410,12 @@ Example: [`examples/acquisition_manifest.example.json`](examples/acquisition_man
 ## 2.10 Failure policy
 
 * Sentinel-2 failure is FATAL: `prepare_plot` raises, the CLI exits nonzero, and
-  no `acquisition_manifest.json` is left behind. The manifest is deleted before
-  a new run starts so an old completion marker can never survive a fatal
-  failure.
+  no `acquisition_manifest.json` is left behind. Before rebuilding, the old
+  manifest is moved atomically to `acquisition_manifest.json.prev`; on any
+  failure it is restored, and on success the backup is removed. If the process
+  dies between those steps, the next acquisition run promotes `.prev` back
+  before checking cache completeness. `inspect_cache` reports a `.prev`-only
+  cache explicitly.
 * WorldCover, Sentinel-1, CHIRPS and Hansen failures are NON-FATAL. Each adapter
   returns `{"status": "failed", "error": "<Type>: <message>", ...}`, the
   orchestration continues, and a warning is appended to the manifest. For
@@ -1222,6 +1225,16 @@ docs and in `verdict.json`.
 | `verdict_decline_requires_persist` | `true` | Whether N1(b) decline must also persist |
 | `verdict_conf_cap` | `0.90` | Maximum confidence score |
 | `verdict_min_control_quality` | `"acceptable"` | Minimum control quality for G1 |
+| `verdict_rain_gate_scope` | `"latest"` | Rain gate scope: `"latest"` blocks only on the latest complete season; `"any"` restores the old any-season gate |
+| `verdict_recent_seasons` | `3` | Number of latest complete seasons in the P1 positive-share window |
+| `verdict_min_recent_positive_share` | `0.66` | Minimum positive DiD share in that recent window |
+
+The rain-scope and recent-window values are **policy decisions based on
+reasoning, not tuning against the validation suite**. The all-season
+`positive_share` remains in `persistence` and in the decision trace as context,
+but it no longer gates `on_track`. Earlier rain-confounded seasons are listed as
+context evidence and still reduce confidence; with `"latest"` they do not by
+themselves block `on_track`. All three fields are uncalibrated.
 
 ## 2.40 Provenance bundle
 
@@ -1312,14 +1325,31 @@ Spectral rules:
   BSI = (B11 + B04 - B08 - B03) / (B11 + B04 + B08 + B03).
 * **Built-up paste**: assigns real built-up reference spectra (WorldCover
   class 1 pixels inside the control ring, same scene, valid) to the patch.
+* **Injection dates**: every scenario accepts `parameters.injection_date`
+  (ISO `YYYY-MM-DD`). It must be after the plantation start and leave at least
+  six valid scenes afterwards. Defaults: greening ramps start at the
+  plantation start; step-loss and encroachment start at the first valid S2
+  scene at least 270 days after planting; transient dips use a seeded eligible
+  scene; null has no injection.
+* **Patch placement**: encroachment patches prefer the in-mask `k x k` window
+  with the fewest WorldCover built-up pixels, breaking ties with the seeded
+  RNG. If WorldCover is unavailable or no window fits, the legacy
+  seeded-centre placement is used and recorded as a warning.
 * All modified values are clipped to `[1, 10000]`. Masks and S1/other sources
   are never touched. Only valid pixels (all six bands > 0) are modified.
   Nothing is injected before the plantation start date.
 
-CLI: `python -m src.audit.validation.run_suite`.
+CLI: `python -m src.audit.validation.run_suite` (`--injection-date` applies one
+explicit date to every scenario).
 
-**Suite outputs:** `scenarios.csv`, `detection_curves.json`,
-`confusion_matrix.json`, `report.md`, `charts/validation.png`.
+**Suite outputs:** `scenarios.csv` (including `effect_detected`, `iou`,
+`class_correct`, `first_change_date_error_days`, and failure notes),
+`detection_curves.json` (expected-verdict agreement),
+`effect_detection_curves.json`, `confusion_matrix.json`, `report.md`, and
+`charts/validation.png`. Report tables are **Expected-Verdict Agreement** and,
+for injected-effect scenarios, **Effect Detection**. The old `detected` /
+`detection_rate` names described verdict-state agreement and have been renamed
+to `expected_match` / `expected_match_rate`.
 
 **Injected-effect limitations** (stated in every `report.md`):
 
@@ -1343,6 +1373,15 @@ daily within each host):
    (daily, `precip` mm/day, summed to calendar-month totals)
 3. `https://upwell.pfeg.noaa.gov/erddap` — `chirps20GlobalMonthlyP05`
 4. `https://upwell.pfeg.noaa.gov/erddap` — `chirps20GlobalDailyP05`
+
+**Daily aggregation.** Daily mm/day values are summed to calendar-month totals
+only when every day from the calendar day-count table (`calendar.monthrange`)
+is present and finite. A full-year request is attempted first. If it fails, or
+if any month is incomplete, that calendar month is re-requested explicitly and
+the complete monthly response replaces the incomplete year result. Incomplete
+caches record `incomplete_days: true` and the missing day-of-month list. This
+fallback prevents a truncated or malformed full-year response from poisoning
+months that a complete month request can supply.
 
 Configured via `chirps_erddap_hosts` and `chirps_erddap_datasets` in
 `AuditConfig`. These fields are **not** part of the acquisition fingerprint.
@@ -1389,3 +1428,13 @@ without a `dataset_id` field are treated as `chirps20GlobalMonthlyP05`.
 
 - CHIRPS v2 production ends after December 2026.
 - CHIRPS v3 is not integrated into this adapter.
+
+### IPv4 connectivity fallback
+
+Each ERDDAP HTTPS request first uses normal system address resolution. After a
+retryable network failure, remaining attempts use IPv4-only resolution for
+that CHIRPS request. The fallback is request-scoped and retains TLS certificate
+and hostname verification. At most three total attempts are made per request,
+using the existing exponential backoff; HTTP 4xx responses are never retried.
+`details.attempts` records `ipv4_fallback` only after an IPv4 request succeeds.
+The address resolver is injectable for offline tests.

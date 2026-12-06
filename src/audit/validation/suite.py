@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import date
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -23,7 +24,13 @@ from ..build_series import run_analysis
 from ..cache import read_json
 from ..config import AuditConfig, load_config
 from ..schemas import PlotInput
-from ..verdict import run_verdict
+from ..verdict import (
+    _as_float,
+    _complete_post_seasons,
+    _latest_did_row,
+    _placebo_p95_for_season,
+    run_verdict,
+)
 from .inject import InjectionScenario, make_injected_cache
 
 # Default scenario parameter grids
@@ -202,6 +209,160 @@ def _iou(pred_pixels: set[tuple], truth_pixels: set[tuple]) -> float:
     return inter / union if union > 0 else 0.0
 
 
+_EFFECT_SCENARIOS = ("greening", "step_loss", "encroach_patch", "greening_then_loss")
+
+
+def _latest_did_placebo(
+    audit_result: Mapping[str, Any],
+) -> tuple[float | None, float | None, float | None, int | None]:
+    """Return (did, ci_low, placebo_p95, season_year) for the latest season."""
+    post = _complete_post_seasons(audit_result)
+    latest = _latest_did_row(post)
+    if latest is None:
+        return None, None, None, None
+    did = _as_float(latest.get("did"))
+    ci_low = _as_float(latest.get("ci_low"))
+    year = latest.get("season_year")
+    try:
+        year_int = int(year) if year is not None else None
+    except (TypeError, ValueError):
+        year_int = None
+    inference = audit_result.get("inference") or {}
+    placebo = inference.get("placebo") or {}
+    seasons = placebo.get("seasons") or {}
+    p95 = None
+    if isinstance(seasons, Mapping):
+        stats = seasons.get(str(year)) or seasons.get(year) or {}
+        if isinstance(stats, Mapping) and stats.get("available"):
+            p95 = _placebo_p95_for_season(stats)
+    return did, ci_low, p95, year_int
+
+
+def _read_change_class(analysis_dir: Path) -> tuple[np.ndarray | None, str | None]:
+    path = analysis_dir / "changes" / "change_class.tif"
+    if not path.is_file():
+        return None, "change_class.tif unavailable"
+    try:
+        import rasterio
+        with rasterio.open(path) as src:
+            return src.read(1), None
+    except Exception as exc:
+        return None, "change_class.tif unreadable: %s" % exc
+
+
+def _first_change_date_error(
+    analysis_dir: Path,
+    injection_date: str | None,
+) -> int | None:
+    """Earliest change-polygon first_change_date minus injection date, in days."""
+    if not injection_date:
+        return None
+    geojson_path = analysis_dir / "changes" / "changes.geojson"
+    if not geojson_path.is_file():
+        return None
+    try:
+        collection = json.loads(geojson_path.read_text(encoding="utf-8"))
+        dates = []
+        for feature in collection.get("features") or []:
+            value = (feature.get("properties") or {}).get("first_change_date")
+            if not value:
+                continue
+            try:
+                dates.append(date.fromisoformat(str(value)))
+            except ValueError:
+                continue
+        if not dates:
+            return None
+        injected = date.fromisoformat(injection_date)
+        return (min(dates) - injected).days
+    except Exception:
+        return None
+
+
+def _effect_metrics(
+    scenario_name: str,
+    audit_result: Mapping[str, Any],
+    analysis_dir: Path,
+    truth: Mapping[str, Any],
+    injection_date: str | None,
+    persistence_flag: bool | None,
+) -> dict[str, Any]:
+    """Compute effect_detected plus IoU/class/date-error metrics."""
+    out: dict[str, Any] = {
+        "effect_detected": None,
+        "effect_note": None,
+        "iou": None,
+        "class_correct": None,
+        "first_change_date_error_days": None,
+    }
+    if scenario_name not in _EFFECT_SCENARIOS:
+        out["effect_note"] = "not applicable (no injected effect)"
+        return out
+
+    did, ci_low, p95, _year = _latest_did_placebo(audit_result)
+    if scenario_name == "greening":
+        if did is None or ci_low is None or p95 is None:
+            out["effect_note"] = "latest DiD, CI or placebo p95 unavailable"
+        else:
+            out["effect_detected"] = bool(ci_low > 0.0 and did > p95)
+            out["effect_note"] = (
+                "latest DiD=%.4f CI_low=%.4f placebo_p95=%.4f"
+                % (did, ci_low, p95)
+            )
+        return out
+
+    expected_polygons = truth.get("expected_polygons") or []
+    truth_pixels: set[tuple] = set()
+    for pg in expected_polygons:
+        for r, c in zip(pg.get("pixel_rows", []), pg.get("pixel_cols", [])):
+            truth_pixels.add((int(r), int(c)))
+    if not truth_pixels:
+        out["effect_note"] = "truth pixel list unavailable"
+        return out
+
+    change_class, reason = _read_change_class(analysis_dir)
+    if change_class is not None:
+        pred_mask = (change_class > 0) & (change_class != 255)
+        rows, cols = np.where(pred_mask)
+        pred_pixels = {(int(r), int(c)) for r, c in zip(rows, cols)}
+        out["iou"] = _iou(pred_pixels, truth_pixels)
+        expected_classes = truth.get("expected_change_classes") or []
+        codes = []
+        try:
+            from ..changes import CHANGE_CLASS_CODES
+            codes = [
+                int(CHANGE_CLASS_CODES[name])
+                for name in expected_classes
+                if name in CHANGE_CLASS_CODES
+            ]
+        except Exception:
+            codes = []
+        if codes:
+            matches = 0
+            for r, c in truth_pixels:
+                if 0 <= r < change_class.shape[0] and 0 <= c < change_class.shape[1]:
+                    if int(change_class[r, c]) in codes:
+                        matches += 1
+            out["class_correct"] = matches / float(len(truth_pixels))
+        overlap = bool(pred_pixels & truth_pixels)
+        out["effect_detected"] = bool(overlap or persistence_flag)
+        out["effect_note"] = "truth overlap=%s flagged_decline=%s" % (
+            overlap,
+            bool(persistence_flag),
+        )
+    else:
+        out["effect_detected"] = bool(persistence_flag)
+        out["effect_note"] = (
+            "%s; flagged_decline=%s"
+            % (reason or "change raster unavailable", bool(persistence_flag))
+        )
+
+    out["first_change_date_error_days"] = _first_change_date_error(
+        analysis_dir, injection_date
+    )
+    return out
+
+
 def _run_one(
     source_plot_json: str | Path,
     source_cache_dir: str | Path,
@@ -226,6 +387,8 @@ def _run_one(
         "did_ci_excludes_0": None,
         "did_above_placebo_q95": None,
         "persistence_flag": None,
+        "effect_detected": None,
+        "effect_note": None,
         "first_change_date_error_days": None,
         "iou": None,
         "class_correct": None,
@@ -270,17 +433,21 @@ def _run_one(
         result["verdict_state"] = verdict_dict["state"]
         result["verdict_confidence"] = verdict_dict["confidence"]
 
-        # Did CI exclude zero?
-        inference = audit_result.get("inference") or {}
-        seasons = inference.get("seasons") or []
-        from ..verdict import _complete_post_seasons as _cps
-        complete_post = _cps(audit_result)
+        # Latest-season effect statistics.  "Effect detected" is deliberately
+        # separate from "expected verdict matched".
+        did, ci_low, placebo_p95, _latest_year = _latest_did_placebo(audit_result)
+        complete_post = _complete_post_seasons(audit_result)
         if complete_post:
             last = complete_post[-1]
-            ci_low = last.get("ci_low")
-            ci_high = last.get("ci_high")
-            if ci_low is not None and ci_high is not None:
-                result["did_ci_excludes_0"] = float(ci_low) > 0 or float(ci_high) < 0
+            raw_low = _as_float(last.get("ci_low"))
+            raw_high = _as_float(last.get("ci_high"))
+            if raw_low is not None and raw_high is not None:
+                result["did_ci_excludes_0"] = bool(raw_low > 0 or raw_high < 0)
+        result["did_above_placebo_q95"] = (
+            bool(did is not None and placebo_p95 is not None and did > placebo_p95)
+            if (did is not None and placebo_p95 is not None)
+            else None
+        )
 
         # Persistence flags
         persistence = audit_result.get("persistence") or {}
@@ -289,34 +456,21 @@ def _run_one(
             d.get("flagged") for d in declines if isinstance(d, Mapping)
         )
 
-        # IoU and class correctness from truth
+        # Pixel-level effect metrics and truth metadata.
         truth_path = Path(inject_result["truth_path"])
+        truth: Mapping[str, Any] = {}
         if truth_path.is_file():
             truth = read_json(truth_path)
-            expected_polygons = truth.get("expected_polygons") or []
-            if expected_polygons:
-                truth_pixels: set[tuple] = set()
-                for pg in expected_polygons:
-                    for r, c in zip(pg.get("pixel_rows", []), pg.get("pixel_cols", [])):
-                        truth_pixels.add((int(r), int(c)))
-
-                # Read detected polygons
-                analysis_dir = Path(analysis.get("analysis_dir", ""))
-                changes_geojson = analysis_dir / "changes" / "changes.geojson"
-                pred_pixels: set[tuple] = set()
-                if changes_geojson.is_file():
-                    try:
-                        col = json.loads(changes_geojson.read_text(encoding="utf-8"))
-                        for feat in col.get("features") or []:
-                            props = feat.get("properties") or {}
-                            if props.get("persists"):
-                                n_px = props.get("n_pixels", 0)
-                                # We can't recover exact pixel coords from WGS84 geojson
-                                # without reprojection; use area proxy instead
-                    except Exception:
-                        pass
-                # For now record IoU as area-based approximation
-                result["iou"] = None  # requires pixel-level comparison
+        analysis_dir = Path(analysis.get("analysis_dir", ""))
+        effect = _effect_metrics(
+            scenario.name,
+            audit_result,
+            analysis_dir,
+            truth,
+            inject_result.get("injection_date"),
+            result["persistence_flag"],
+        )
+        result.update(effect)
 
         result["runtime_s"] = round(time.monotonic() - t0, 2)
     except Exception as exc:
@@ -334,7 +488,8 @@ def _scenarios_csv_header() -> list[str]:
         "error", "injection_date", "expected_verdict",
         "verdict_state", "verdict_confidence",
         "did_ci_excludes_0", "did_above_placebo_q95",
-        "persistence_flag", "first_change_date_error_days",
+        "persistence_flag", "effect_detected", "effect_note",
+        "first_change_date_error_days",
         "iou", "class_correct", "runtime_s",
     ]
 
@@ -358,7 +513,11 @@ def _write_csv(path: Path, rows: list[dict]) -> None:
 
 
 def _detection_curves(rows: list[dict]) -> dict[str, Any]:
-    """Build per-scenario detection curves with Wilson 90% intervals."""
+    """Build per-scenario expected-verdict agreement curves.
+
+    The old ``detected`` / ``detection_rate`` names described verdict-state
+    agreement, not physical effect detection.  They are intentionally renamed.
+    """
     by_scenario: dict[str, list[dict]] = {}
     for row in rows:
         by_scenario.setdefault(row["scenario"], []).append(row)
@@ -371,18 +530,52 @@ def _detection_curves(rows: list[dict]) -> dict[str, Any]:
         param_curves = []
         for params_str, param_rows in sorted(by_params.items()):
             n = len(param_rows)
-            detected = sum(
+            expected_match = sum(
                 1 for r in param_rows
                 if r.get("verdict_state") == r.get("expected_verdict")
                 and r.get("expected_verdict") is not None
                 and r.get("error") is None
             )
-            lo, hi = _wilson_90(detected, n)
+            lo, hi = _wilson_90(expected_match, n)
             param_curves.append({
                 "parameters": params_str,
                 "n": n,
-                "detected": detected,
-                "detection_rate": detected / n if n > 0 else None,
+                "expected_match": expected_match,
+                "expected_match_rate": expected_match / n if n > 0 else None,
+                "wilson_90_lo": round(lo, 4),
+                "wilson_90_hi": round(hi, 4),
+            })
+        curves[scenario_name] = param_curves
+    return curves
+
+
+def _effect_curves(rows: list[dict]) -> dict[str, Any]:
+    """Build effect-detection curves for scenarios that inject a real effect."""
+    by_scenario: dict[str, list[dict]] = {}
+    for row in rows:
+        if row.get("scenario") not in _EFFECT_SCENARIOS:
+            continue
+        by_scenario.setdefault(row["scenario"], []).append(row)
+
+    curves: dict[str, Any] = {}
+    for scenario_name, scenario_rows in by_scenario.items():
+        by_params: dict[str, list[dict]] = {}
+        for row in scenario_rows:
+            by_params.setdefault(row["parameters"], []).append(row)
+        param_curves = []
+        for params_str, param_rows in sorted(by_params.items()):
+            eligible = [
+                r for r in param_rows
+                if not r.get("error") and r.get("effect_detected") is not None
+            ]
+            n = len(eligible)
+            effect_hits = sum(1 for r in eligible if r.get("effect_detected"))
+            lo, hi = _wilson_90(effect_hits, n)
+            param_curves.append({
+                "parameters": params_str,
+                "n": n,
+                "effect_detected": effect_hits,
+                "effect_detection_rate": effect_hits / n if n > 0 else None,
                 "wilson_90_lo": round(lo, 4),
                 "wilson_90_hi": round(hi, 4),
             })
@@ -447,6 +640,7 @@ def _write_report(
     false_alarms: dict,
     suite_id: str,
     source_plot_id: str,
+    effect_curves: dict | None = None,
 ) -> None:
     total = len(rows)
     errors = sum(1 for r in rows if r.get("error"))
@@ -480,22 +674,49 @@ def _write_report(
         "| encroach_patch | k < 5 | (sensitivity; no guarantee) |",
         "| greening_then_loss | any | likely_non_compliant |",
         "",
-        "## Detection Curves",
+        "## Expected-Verdict Agreement",
+        "",
+        "Agreement between the expected verdict and the produced verdict.  This is "
+        "not a physical effect-detection rate.",
         "",
     ]
     for scenario_name, param_curves in sorted(detection_curves.items()):
         lines.append("### %s" % scenario_name)
         lines.append("")
-        lines.append("| parameters | n | detected | rate | 90% CI |")
+        lines.append("| parameters | n | expected_match | rate | 90% CI |")
         lines.append("|---|---|---|---|---|")
         for pc in param_curves:
-            rate_str = ("%.3f" % pc["detection_rate"]) if pc["detection_rate"] is not None else "n/a"
+            rate = pc.get("expected_match_rate")
+            rate_str = ("%.3f" % rate) if rate is not None else "n/a"
             lines.append(
                 "| %s | %d | %d | %s | [%.3f, %.3f] |"
-                % (pc["parameters"], pc["n"], pc["detected"], rate_str,
+                % (pc["parameters"], pc["n"], pc["expected_match"], rate_str,
                    pc["wilson_90_lo"], pc["wilson_90_hi"])
             )
         lines.append("")
+
+    if effect_curves:
+        lines += [
+            "## Effect Detection (injected-effect scenarios only)",
+            "",
+            "Whether the physically injected effect was detected.  This is "
+            "independent of whether the expected verdict string matched.",
+            "",
+        ]
+        for scenario_name, param_curves in sorted(effect_curves.items()):
+            lines.append("### %s" % scenario_name)
+            lines.append("")
+            lines.append("| parameters | n | effect_detected | rate | 90% CI |")
+            lines.append("|---|---|---|---|---|")
+            for pc in param_curves:
+                rate = pc.get("effect_detection_rate")
+                rate_str = ("%.3f" % rate) if rate is not None else "n/a"
+                lines.append(
+                    "| %s | %d | %d | %s | [%.3f, %.3f] |"
+                    % (pc["parameters"], pc["n"], pc["effect_detected"],
+                       rate_str, pc["wilson_90_lo"], pc["wilson_90_hi"])
+                )
+            lines.append("")
 
     lines += [
         "## Verdict Confusion Matrix",
@@ -628,6 +849,7 @@ def run_suite(
     keep: bool = False,
     max_runs: int | None = None,
     dry_run: bool = False,
+    injection_date: str | None = None,
 ) -> dict[str, Any]:
     """Run the full injection validation suite.
 
@@ -674,6 +896,11 @@ def run_suite(
             )
 
     plan = _build_plan(param_grid, all_scenario_names, reps, max_runs=max_runs)
+    if injection_date is not None:
+        plan = [
+            (name, {**params, "injection_date": injection_date}, rep)
+            for name, params, rep in plan
+        ]
 
     # Estimate disk usage
     cache_size_mb = 0
@@ -738,12 +965,14 @@ def run_suite(
 
     # Aggregate metrics
     detection_curves = _detection_curves(rows)
+    effect_curves = _effect_curves(rows)
     confusion = _confusion_matrix(rows)
     false_alarms = _false_alarm_summary(rows)
 
     # Write outputs
     _write_csv(suite_out / "scenarios.csv", rows)
     _write_json_atomic(suite_out / "detection_curves.json", detection_curves)
+    _write_json_atomic(suite_out / "effect_detection_curves.json", effect_curves)
     _write_json_atomic(suite_out / "confusion_matrix.json", confusion)
     _write_report(
         suite_out / "report.md",
@@ -753,6 +982,7 @@ def run_suite(
         false_alarms,
         suite_id,
         source_plot.plot_id,
+        effect_curves=effect_curves,
     )
 
     chart_warning = _render_validation_chart(
@@ -767,6 +997,7 @@ def run_suite(
         "n_runs": len(rows),
         "rows": rows,
         "detection_curves": detection_curves,
+        "effect_curves": effect_curves,
         "confusion_matrix": confusion,
         "false_alarms": false_alarms,
         "skipped_scenarios": skipped_scenarios,
@@ -780,6 +1011,7 @@ __all__ = [
     "run_suite",
     "_wilson_90",
     "_detection_curves",
+    "_effect_curves",
     "_confusion_matrix",
     "_false_alarm_summary",
 ]

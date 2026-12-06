@@ -978,6 +978,7 @@ def build_changes(
         "class_codes": dict(CHANGE_CLASS_CODES),
         "seasons": season_totals,
         "totals": totals,
+        "polygons": [dict(feature["properties"]) for feature in features],
         "persistence": {
             "min_consecutive": int(cfg.change_min_consecutive),
             "recovery_consecutive": int(cfg.change_recovery_consecutive),
@@ -1060,6 +1061,7 @@ def build_changes(
         "method": "control_adjusted_pixel_change",
         "classes": list(CHANGE_CLASSES),
         "summary": summary,
+        "polygons": summary["polygons"],
         "calibration": calibration,
         "hansen": hansen_summary,
         "files": files,

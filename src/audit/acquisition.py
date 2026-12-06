@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -80,6 +81,51 @@ def parse_sources(value: str | Iterable[str] | None) -> list[str]:
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _manifest_backup_path(manifest_path: Path) -> Path:
+    """Backup sibling used while a new manifest is being built."""
+    return manifest_path.with_name(manifest_path.name + ".prev")
+
+
+def _recover_manifest(manifest_path: Path) -> bool:
+    """Recover a manifest from ``.prev`` after an interrupted run.
+
+    If the main manifest exists the backup is stale (the previous run reached
+    its final atomic write) and is removed.  If only the backup exists it is
+    promoted back to the canonical name.  Returns True when recovery occurred.
+    """
+    backup = _manifest_backup_path(manifest_path)
+    if not backup.exists():
+        return False
+    if manifest_path.exists():
+        try:
+            backup.unlink()
+        except OSError:
+            pass
+        return False
+    os.replace(backup, manifest_path)
+    return True
+
+
+def _restore_manifest(manifest_path: Path, backup: Path) -> None:
+    """Restore the pre-run manifest after a failed acquisition."""
+    if not backup.exists():
+        return
+    try:
+        os.replace(backup, manifest_path)
+    except OSError:
+        # Leave the .prev file in place; startup recovery will retry it.
+        pass
+
+
+def _discard_manifest_backup(backup: Path) -> None:
+    if not backup.exists():
+        return
+    try:
+        backup.unlink()
+    except OSError:
+        pass
 
 
 def _load_plot_input(plot_input: PlotInput | Mapping[str, Any] | str | Path) -> PlotInput:
@@ -315,6 +361,9 @@ def prepare_plot(
             "warnings": warnings,
         }
 
+    if _recover_manifest(paths.manifest):
+        print("Recovered interrupted audit manifest: %s" % paths.manifest)
+
     existing_manifest = None
     if is_complete(paths.cache_dir):
         try:
@@ -347,10 +396,12 @@ def prepare_plot(
 
     paths.cache_dir.mkdir(parents=True, exist_ok=True)
     prior_sources = (existing_manifest or {}).get("sources") or {}
+    manifest_backup = _manifest_backup_path(paths.manifest)
     if paths.manifest.exists():
-        # A new run must not leave an old completion marker visible if a fatal
-        # Sentinel-2 failure happens before the new manifest is written.
-        paths.manifest.unlink()
+        # Hide the old completion marker while rebuilding, but keep it as a
+        # rollback copy.  A crash leaves only the .prev file; the next run
+        # promotes it back before checking completeness.
+        os.replace(paths.manifest, manifest_backup)
     write_json_atomic(paths.grid_json, grid.to_dict())
     mask, all_touched, n_mask_pixels = make_plot_mask(
         grid, boundary.geometry_utm, int(cfg.min_plot_pixels)
@@ -402,11 +453,19 @@ def prepare_plot(
                 overwrite=overwrite,
                 max_scenes=max_scenes,
             )
-        except Exception as exc:
+        except BaseException as exc:
             if name == "s2":
-                if paths.manifest.exists():
-                    paths.manifest.unlink()
-                raise AcquisitionError("Sentinel-2 acquisition failed: %s" % exc) from exc
+                _restore_manifest(paths.manifest, manifest_backup)
+                if not isinstance(exc, Exception):
+                    raise
+                raise AcquisitionError(
+                    "Sentinel-2 acquisition failed: %s" % exc
+                ) from exc
+            if not isinstance(exc, Exception):
+                # KeyboardInterrupt/SystemExit and other BaseExceptions must
+                # not leave the old completion marker hidden in .prev.
+                _restore_manifest(paths.manifest, manifest_backup)
+                raise
             result = {
                 "status": "failed",
                 "error": "%s: %s" % (type(exc).__name__, exc),
@@ -415,8 +474,7 @@ def prepare_plot(
                 "details": {},
             }
         if name == "s2" and result.get("status") != "ok":
-            if paths.manifest.exists():
-                paths.manifest.unlink()
+            _restore_manifest(paths.manifest, manifest_backup)
             raise AcquisitionError(
                 "Sentinel-2 acquisition failed: %s"
                 % (result.get("error") or "unknown error")
@@ -456,7 +514,12 @@ def prepare_plot(
         "sources": source_results,
         "warnings": warnings,
     }
-    write_json_atomic(paths.manifest, manifest)
+    try:
+        write_json_atomic(paths.manifest, manifest)
+    except BaseException:
+        _restore_manifest(paths.manifest, manifest_backup)
+        raise
+    _discard_manifest_backup(manifest_backup)
     print("Audit cache complete: %s" % paths.cache_dir)
     for key in ("sentinel2", "worldcover", "hansen", "chirps", "sentinel1"):
         action = source_actions.get(key, "not requested")

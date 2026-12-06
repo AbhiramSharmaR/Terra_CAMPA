@@ -311,6 +311,166 @@ def _injection_date(
     return chosen
 
 
+def _validate_explicit_injection_date(
+    value: Any,
+    scene_dates: list[str],
+    plantation_start: date,
+    min_post_scenes: int = 6,
+) -> str:
+    """Validate an explicit ``parameters.injection_date`` ISO date."""
+    if not isinstance(value, str):
+        raise ValueError(
+            "parameters.injection_date must be an ISO date string YYYY-MM-DD"
+        )
+    try:
+        chosen = date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(
+            "parameters.injection_date must be a real ISO date YYYY-MM-DD: %r"
+            % (value,)
+        ) from exc
+    if chosen <= plantation_start:
+        raise ValueError(
+            "parameters.injection_date %s must be after plantation start %s"
+            % (chosen.isoformat(), plantation_start.isoformat())
+        )
+    n_after = sum(1 for d in scene_dates if d >= chosen.isoformat())
+    if n_after < min_post_scenes:
+        raise ValueError(
+            "parameters.injection_date %s leaves only %d valid scene(s) "
+            "afterwards; at least %d are required"
+            % (chosen.isoformat(), n_after, min_post_scenes)
+        )
+    return chosen.isoformat()
+
+
+def _first_scene_at_least_days_after(
+    scene_dates: list[str],
+    plantation_start: date,
+    days: int,
+) -> str | None:
+    """Return the first valid scene at least *days* after plantation start."""
+    cutoff = plantation_start + timedelta(days=int(days))
+    for raw in sorted(scene_dates):
+        try:
+            d = date.fromisoformat(str(raw)[:10])
+        except ValueError:
+            continue
+        if d > plantation_start and d >= cutoff:
+            return d.isoformat()
+    return None
+
+
+def _integral_sums(values: np.ndarray, k: int) -> np.ndarray:
+    """Return k x k window sums for all fully inside top-left positions."""
+    arr = np.asarray(values, dtype=np.int64)
+    integral = np.pad(arr.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+    return (
+        integral[k:, k:]
+        - integral[:-k, k:]
+        - integral[k:, :-k]
+        + integral[:-k, :-k]
+    )
+
+
+def _legacy_patch_pixels(
+    plot_rows: np.ndarray,
+    plot_cols: np.ndarray,
+    k: int,
+    rng: np.random.Generator,
+    shape: tuple[int, int],
+) -> tuple[np.ndarray, np.ndarray, tuple[int, int] | None]:
+    """Old seeded-centre placement, retained as the documented fallback."""
+    H, W = shape
+    centre_idx = int(rng.integers(0, len(plot_rows)))
+    cr = int(plot_rows[centre_idx])
+    cc = int(plot_cols[centre_idx])
+    half = k // 2
+    pr_list: list[int] = []
+    pc_list: list[int] = []
+    for dr in range(-half, half + 1):
+        for dc in range(-half, half + 1):
+            nr, nc = cr + dr, cc + dc
+            if 0 <= nr < H and 0 <= nc < W:
+                pr_list.append(nr)
+                pc_list.append(nc)
+    return (
+        np.array(pr_list, dtype=np.int64),
+        np.array(pc_list, dtype=np.int64),
+        (cr - half, cc - half),
+    )
+
+
+def _choose_least_builtup_patch(
+    plot_rows: np.ndarray,
+    plot_cols: np.ndarray,
+    k: int,
+    worldcover_path: Path,
+    grid_shape: tuple[int, int],
+    rng: np.random.Generator,
+) -> tuple[np.ndarray, np.ndarray, float | None, tuple[int, int] | None, str | None]:
+    """Choose the k x k in-mask window with the fewest built-up pixels.
+
+    Returns (rows, cols, nonbuilt_fraction, origin, warning).  When the
+    WorldCover raster is absent or unusable, the legacy placement is used and
+    a warning is returned.
+    """
+    H, W = grid_shape
+    if int(k) < 1:
+        raise ValueError("encroach_patch parameter k must be >= 1")
+    k = int(k)
+
+    def _fallback(reason: str):
+        rows, cols, origin = _legacy_patch_pixels(
+            plot_rows, plot_cols, k, rng, (H, W)
+        )
+        return rows, cols, None, origin, reason
+
+    if not worldcover_path.is_file():
+        return _fallback(
+            "worldcover raster unavailable; used legacy seeded-centre patch placement"
+        )
+    try:
+        import rasterio
+        with rasterio.open(worldcover_path) as src:
+            wc = src.read(1)
+    except Exception:
+        return _fallback(
+            "worldcover raster unreadable; used legacy seeded-centre patch placement"
+        )
+    if wc.shape != (H, W):
+        return _fallback(
+            "worldcover raster does not match the scene grid; used legacy "
+            "seeded-centre patch placement"
+        )
+
+    mask = np.zeros((H, W), dtype=bool)
+    mask[plot_rows, plot_cols] = True
+    mask_sums = _integral_sums(mask, k)
+    inside = mask_sums == k * k
+    if not np.any(inside):
+        return _fallback(
+            "no %dx%d window fits fully inside the plot mask; used legacy "
+            "seeded-centre patch placement" % (k, k)
+        )
+    built = (wc == _WORLDCOVER_BUILT_UP_GS).astype(np.int64)
+    built_sums = _integral_sums(built, k)
+    nonbuilt = (k * k) - built_sums
+    scores = np.where(inside, nonbuilt, -1)
+    best = int(scores.max())
+    candidates = np.argwhere(scores == best)
+    pick = int(rng.integers(0, len(candidates)))
+    r0, c0 = (int(v) for v in candidates[pick])
+    rows = np.array(
+        [r0 + dr for dr in range(k) for _ in range(k)], dtype=np.int64
+    )
+    cols = np.array(
+        [c0 + dc for _ in range(k) for dc in range(k)], dtype=np.int64
+    )
+    fraction = best / float(k * k)
+    return rows, cols, fraction, (r0, c0), None
+
+
 # Files smaller than this are always copied, never hard-linked.
 _SMALL_FILE_BYTES = 5 * 1024 * 1024
 
@@ -459,14 +619,47 @@ def make_injected_cache(
     scene_dates = sorted(str(s.get("datetime_utc", ""))[:10] for s in scenes)
     plantation_start = source_plot.plantation_start_date
 
-    # Determine injection date
+    # Determine injection date.  An explicit parameters.injection_date always
+    # wins and is validated strictly; defaults differ by scenario.
     inject_date_str = None
-    if scenario.name != "null":
+    injection_date_rationale = None
+    explicit_date = scenario.parameters.get("injection_date")
+    if explicit_date is not None:
+        inject_date_str = _validate_explicit_injection_date(
+            explicit_date, scene_dates, plantation_start, min_post_scenes=6
+        )
+        injection_date_rationale = "explicit parameters.injection_date"
+    elif scenario.name in ("greening", "greening_then_loss"):
+        inject_date_str = plantation_start.isoformat()
+        injection_date_rationale = (
+            "greening ramp starts at the plantation start date "
+            "(0 at start, delta_final at the last scene)"
+        )
+    elif scenario.name in ("step_loss", "encroach_patch"):
+        inject_date_str = _first_scene_at_least_days_after(
+            scene_dates, plantation_start, 270
+        )
+        if inject_date_str is None:
+            raise ValueError(
+                "No valid S2 scene at least 270 days after plantation start "
+                "for scenario %s." % scenario.name
+            )
+        injection_date_rationale = (
+            "first valid S2 scene at least 270 days after plantation start"
+        )
+    elif scenario.name == "transient_dip":
         inject_date_str = _injection_date(
             scene_dates, plantation_start, rng, min_post_scenes=6
         )
         if inject_date_str is None:
             inject_date_str = scene_dates[-1] if scene_dates else None
+        injection_date_rationale = "seeded random eligible post-planting scene"
+    elif scenario.name != "null" and scene_dates:
+        # Unknown new scenario: preserve the old seeded behaviour.
+        inject_date_str = _injection_date(
+            scene_dates, plantation_start, rng, min_post_scenes=6
+        )
+        injection_date_rationale = "seeded random eligible post-planting scene"
 
     # Choose which scenes to modify
     affected_scenes: list[dict] = []
@@ -491,26 +684,30 @@ def make_injected_cache(
         except Exception:
             pass
 
-    # Determine patch for encroach_patch and transient_dip scenarios
+    # Determine patch for encroach_patch.  Placement maximises the number of
+    # non-built-up WorldCover pixels inside a fully in-mask k x k window.
     patch_rows: np.ndarray = np.array([], dtype=np.int64)
     patch_cols: np.ndarray = np.array([], dtype=np.int64)
+    patch_nonbuilt_fraction: float | None = None
+    patch_origin: tuple[int, int] | None = None
+    patch_warning: str | None = None
     k = int(scenario.parameters.get("k", 5))
-    if plot_rows is not None and len(plot_rows) > 0 and grid_shape is not None:
-        H, W = grid_shape
-        # Place patch at a seeded location inside the polygon
-        centre_idx = int(rng.integers(0, len(plot_rows)))
-        cr = int(plot_rows[centre_idx])
-        cc = int(plot_cols[centre_idx])
-        half = k // 2
-        pr_list, pc_list = [], []
-        for dr in range(-half, half + 1):
-            for dc in range(-half, half + 1):
-                nr, nc = cr + dr, cc + dc
-                if 0 <= nr < H and 0 <= nc < W:
-                    pr_list.append(nr)
-                    pc_list.append(nc)
-        patch_rows = np.array(pr_list, dtype=np.int64)
-        patch_cols = np.array(pc_list, dtype=np.int64)
+    if (
+        scenario.name == "encroach_patch"
+        and plot_rows is not None
+        and len(plot_rows) > 0
+        and grid_shape is not None
+    ):
+        patch_rows, patch_cols, patch_nonbuilt_fraction, patch_origin, patch_warning = (
+            _choose_least_builtup_patch(
+                plot_rows,
+                plot_cols,
+                k,
+                source_cache / "worldcover" / "worldcover_gs.tif",
+                grid_shape,
+                rng,
+            )
+        )
 
     # Build the blob for step_loss
     blob_rows: np.ndarray = np.array([], dtype=np.int64)
@@ -901,10 +1098,20 @@ def make_injected_cache(
         "source_plot_id": source_plot.plot_id,
         "new_plot_id": new_plot_id,
         "injection_date": inject_date_str,
+        "injection_date_rationale": injection_date_rationale,
         "affected_scene_ids": affected_scene_ids_all,
         "affected_files": list(affected_files_set),
         "pixel_modifications": pixel_modifications,
         "expected_polygons": expected_polygons,
+        "expected_change_classes": (
+            ["built_up_like"] if scenario.name == "encroach_patch"
+            else ["bare_or_cleared", "vegetation_loss_other"]
+            if scenario.name in ("step_loss", "greening_then_loss")
+            else []
+        ),
+        "patch_nonbuiltup_fraction": patch_nonbuilt_fraction,
+        "patch_window_origin": list(patch_origin) if patch_origin else None,
+        "patch_warning": patch_warning,
         "expected_verdict": expected_verdict,
         "notes": [
             "Injected effects are idealised and spatially uniform or compact.",
@@ -948,6 +1155,9 @@ def make_injected_cache(
         "cache_key16": cache_key16,
         "truth_path": str(new_cache_dir / INJECTION_TRUTH_FILE),
         "injection_date": inject_date_str,
+        "injection_date_rationale": injection_date_rationale,
+        "patch_nonbuiltup_fraction": patch_nonbuilt_fraction,
+        "patch_warning": patch_warning,
         "affected_scene_ids": affected_scene_ids_all,
         "modified_pixels": pixel_modifications,
         "linked_files": linked_count,

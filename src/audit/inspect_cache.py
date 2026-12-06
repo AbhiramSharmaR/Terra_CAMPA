@@ -49,13 +49,22 @@ def inspect_plot(plot_dir: str | Path) -> int:
     folder = Path(plot_dir)
     manifest_path = None
     candidates = sorted(folder.glob("cache/*/acquisition_manifest.json"))
+    backups = sorted(folder.glob("cache/*/acquisition_manifest.json.prev"))
     if len(candidates) == 1:
         manifest_path = candidates[0]
     elif len(candidates) > 1:
         print("Inconsistency: multiple cache manifests found under %s." % folder)
         return 1
     if manifest_path is None:
-        print("Error: no acquisition_manifest.json found under %s." % folder)
+        if backups:
+            print(
+                "Note: only acquisition_manifest.json.prev exists under %s. "
+                "The previous run was interrupted; re-run acquisition to "
+                "recover it, or inspect %s directly."
+                % (folder, backups[0])
+            )
+        else:
+            print("Error: no acquisition_manifest.json found under %s." % folder)
         return 2
     try:
         manifest = read_json(manifest_path)
@@ -63,6 +72,11 @@ def inspect_plot(plot_dir: str | Path) -> int:
         print("Error: manifest does not parse: %s" % exc)
         return 1
     cache_dir = manifest_path.parent
+    if backups:
+        print(
+            "Note: backup manifest present at %s; it is ignored because the "
+            "canonical manifest exists." % backups[0]
+        )
     grid_path = cache_dir / "grid.json"
     if not grid_path.is_file():
         print("Inconsistency: grid.json is missing from %s." % cache_dir)

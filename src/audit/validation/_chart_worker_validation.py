@@ -39,17 +39,17 @@ def main() -> int:
     ax_detect = axes[0]
     ax_fa = axes[1]
 
-    # Detection rate by scenario
+    # Expected-verdict agreement by scenario
     scenario_names = list(detection_curves.keys())
     for idx, (sc_name, curves) in enumerate(detection_curves.items()):
-        rates = [pc.get("detection_rate") or 0.0 for pc in curves]
+        rates = [pc.get("expected_match_rate") or 0.0 for pc in curves]
         x = list(range(len(rates)))
         yerr_lo = [
-            (pc.get("detection_rate") or 0.0) - pc.get("wilson_90_lo", 0.0)
+            (pc.get("expected_match_rate") or 0.0) - pc.get("wilson_90_lo", 0.0)
             for pc in curves
         ]
         yerr_hi = [
-            pc.get("wilson_90_hi", 0.0) - (pc.get("detection_rate") or 0.0)
+            pc.get("wilson_90_hi", 0.0) - (pc.get("expected_match_rate") or 0.0)
             for pc in curves
         ]
         ax_detect.errorbar(
@@ -59,8 +59,8 @@ def main() -> int:
             marker="o",
             capsize=4,
         )
-    ax_detect.set_title("Detection Rate by Scenario")
-    ax_detect.set_ylabel("Detection Rate")
+    ax_detect.set_title("Expected-Verdict Agreement by Scenario")
+    ax_detect.set_ylabel("Expected-Verdict Match Rate")
     ax_detect.set_xlabel("Parameter Index")
     ax_detect.set_ylim(0, 1.05)
     ax_detect.legend(fontsize=7)

@@ -52,6 +52,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--reps", type=int, default=3, help="Repetitions per scenario x parameter (default 3)."
     )
     parser.add_argument("--quick", action="store_true", help="Use reduced parameter grid.")
+    parser.add_argument(
+        "--injection-date",
+        default=None,
+        help=(
+            "Explicit ISO injection date (YYYY-MM-DD) applied to every scenario. "
+            "Must be after the plantation start and leave at least 6 valid scenes."
+        ),
+    )
     parser.add_argument("--keep", action="store_true", help="Keep injected plot directories.")
     parser.add_argument("--max-runs", type=int, default=None, help="Maximum total runs.")
     parser.add_argument(
@@ -194,6 +202,7 @@ def main(argv=None) -> int:
             keep=args.keep,
             max_runs=args.max_runs,
             dry_run=args.dry_run,
+            injection_date=args.injection_date,
         )
     except Exception as exc:
         print("Error: suite failed: %s" % exc, file=sys.stderr)

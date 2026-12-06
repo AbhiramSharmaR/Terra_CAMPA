@@ -35,7 +35,7 @@ class TestReportTableUniqueness(unittest.TestCase):
             _write_report(p, rows, dc, cm, fa, "test_suite_id", "test_plot")
             return p.read_text(encoding="utf-8")
 
-    def test_detection_curves_header_once(self):
+    def test_expected_verdict_agreement_header_once(self):
         rows = [{"scenario": "null", "parameters": "{}", "rep": 0, "seed": 1,
                  "verdict_state": "needs_field_verification", "expected_verdict": "needs_field_verification",
                  "error": None, "injection_date": None, "verdict_confidence": None,
@@ -43,8 +43,8 @@ class TestReportTableUniqueness(unittest.TestCase):
                  "persistence_flag": False, "first_change_date_error_days": None,
                  "iou": None, "class_correct": None, "runtime_s": 0.1}]
         content = self._make_report(rows)
-        count = content.count("## Detection Curves")
-        self.assertEqual(count, 1, "Expected 1 '## Detection Curves', got %d" % count)
+        count = content.count("## Expected-Verdict Agreement")
+        self.assertEqual(count, 1, "Expected 1 '## Expected-Verdict Agreement', got %d" % count)
 
     def test_confusion_matrix_header_once(self):
         rows = [{"scenario": "null", "parameters": "{}", "rep": 0, "seed": 1,

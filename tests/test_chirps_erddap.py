@@ -747,95 +747,48 @@ class TestRetryPolicy(unittest.TestCase):
         """A single ChirpsError with 'HTTP 4' should produce exactly 1 attempt."""
         from src.audit.sources.chirps import _http_get_real, ChirpsError
 
-        call_count = 0
-
-        def fake_urlopen(req, timeout):
-            nonlocal call_count
-            call_count += 1
-            import urllib.error
-            raise urllib.error.HTTPError(
-                url="http://test", code=404, msg="Not Found",
-                hdrs=None, fp=None,
-            )
-
-        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        from src.audit.sources.chirps import _FetchHTTPError
+        error = _FetchHTTPError(404, b"Not Found", {})
+        with mock.patch("src.audit.sources.chirps._fetch_url", side_effect=error) as fetch:
             with self.assertRaises(ChirpsError) as ctx:
-                _http_get_real("http://test/data.csv", 5.0)
-        self.assertEqual(call_count, 1, "HTTP 404 must not be retried")
+                _http_get_real("https://test/data.csv", 5.0)
+        self.assertEqual(fetch.call_count, 1, "HTTP 404 must not be retried")
         self.assertIn("404", str(ctx.exception))
 
     def test_5xx_retried_up_to_max(self):
         """HTTP 5xx triggers up to _MAX_RETRIES attempts (sleep is mocked out)."""
         from src.audit.sources.chirps import _http_get_real, ChirpsError, _MAX_RETRIES
 
-        call_count = 0
-
-        def fake_urlopen(req, timeout):
-            nonlocal call_count
-            call_count += 1
-            import urllib.error
-            raise urllib.error.HTTPError(
-                url="http://test", code=503, msg="Service Unavailable",
-                hdrs=None, fp=None,
-            )
-
-        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen), \
-             mock.patch("time.sleep"):
+        from src.audit.sources.chirps import _FetchHTTPError
+        error = _FetchHTTPError(503, b"Service Unavailable", {})
+        with mock.patch("src.audit.sources.chirps._fetch_url", side_effect=error) as fetch, \
+             mock.patch("src.audit.sources.chirps.time.sleep"):
             with self.assertRaises(ChirpsError):
-                _http_get_real("http://test/data.csv", 5.0)
-        self.assertEqual(
-            call_count, _MAX_RETRIES,
-            "HTTP 503 should be retried %d times, got %d" % (_MAX_RETRIES, call_count),
-        )
+                _http_get_real("https://test/data.csv", 5.0)
+        self.assertEqual(fetch.call_count, _MAX_RETRIES)
 
     def test_network_error_retried(self):
         """OSError (connection reset) also triggers up to _MAX_RETRIES attempts."""
         from src.audit.sources.chirps import _http_get_real, _MAX_RETRIES
 
-        call_count = 0
-
-        def fake_urlopen(req, timeout):
-            nonlocal call_count
-            call_count += 1
-            raise OSError("Connection reset by peer")
-
-        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen), \
-             mock.patch("time.sleep"):
+        with mock.patch("src.audit.sources.chirps._fetch_url", side_effect=OSError("Connection reset by peer")) as fetch, \
+             mock.patch("src.audit.sources.chirps.time.sleep"):
             with self.assertRaises(ChirpsError):
-                _http_get_real("http://test/data.csv", 5.0)
-        self.assertEqual(call_count, _MAX_RETRIES)
+                _http_get_real("https://test/data.csv", 5.0)
+        self.assertEqual(fetch.call_count, _MAX_RETRIES)
 
     def test_success_on_second_attempt(self):
         """If the first attempt fails with 5xx but the second succeeds, return data."""
         from src.audit.sources.chirps import _http_get_real
 
-        call_count = 0
         good_response = b"OK"
-
-        class FakeResponse:
-            def __enter__(self):
-                return self
-            def __exit__(self, *a):
-                pass
-            def read(self):
-                return good_response
-
-        def fake_urlopen(req, timeout):
-            nonlocal call_count
-            call_count += 1
-            import urllib.error
-            if call_count == 1:
-                raise urllib.error.HTTPError(
-                    url="http://test", code=502, msg="Bad Gateway",
-                    hdrs=None, fp=None,
-                )
-            return FakeResponse()
-
-        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen), \
-             mock.patch("time.sleep"):
-            result = _http_get_real("http://test/data.csv", 5.0)
+        from src.audit.sources.chirps import _FetchHTTPError
+        with mock.patch("src.audit.sources.chirps._fetch_url", side_effect=[
+            _FetchHTTPError(502, b"Bad Gateway", {}), good_response,
+        ]) as fetch, mock.patch("src.audit.sources.chirps.time.sleep"):
+            result = _http_get_real("https://test/data.csv", 5.0)
         self.assertEqual(result, good_response)
-        self.assertEqual(call_count, 2)
+        self.assertEqual(fetch.call_count, 2)
 
 
 # ===========================================================================

@@ -82,7 +82,10 @@ data/audit/_external/chirps_erddap/    (erddap method: per-dataset per-cell per-
 
 `<key16>` is the first 16 hex characters of the full SHA-256 cache key. The
 manifest stores the full key. `acquisition_manifest.json` is written last and
-its presence is the completion marker. Everything under `data/` is git-ignored.
+its presence is the completion marker. During a rebuild the old manifest is
+kept as `acquisition_manifest.json.prev` and restored if the run fails; a
+`.prev`-only cache is recovered automatically by the next acquisition run.
+Everything under `data/` is git-ignored.
 
 ## What Phase 1 does
 
@@ -500,7 +503,13 @@ Phase 5A adds:
 
 1. **Injection validation harness** (`src/audit/validation/`): injects known
    spectral effects into copies of real cached imagery and measures detection
-   sensitivity, without touching the original cache.
+   sensitivity, without touching the original cache. Every scenario accepts an
+   explicit `parameters.injection_date`; greening ramps start at plantation
+   start, loss defaults to the first scene at least 270 days after planting,
+   and encroachment patches prefer the least-built-up in-mask WorldCover
+   window. Suite outputs distinguish **expected-verdict agreement** from
+   **effect detection** and include pixel IoU, class correctness and injection
+   date error.
 2. **Three-state verdict engine** (`src/audit/verdict.py`): pure functions over
    result dicts, producing `on_track`, `likely_non_compliant` or
    `needs_field_verification`.
@@ -572,7 +581,13 @@ data/audit/<plot_id>/
    signal (calibration p, S1, Hansen); or a persistent flagged decline.
 3. **P1 on_track** → requires all: minimum post-seasons, latest DiD >=
    `verdict_min_effect_ndvi`, CI lower bound > 0, DiD above placebo q95,
-   positive_share >= 0.66, no confounding rain, no loss polygons above threshold.
+   recent positive share >= `verdict_min_recent_positive_share` in the latest
+   `verdict_recent_seasons` complete seasons, rain not confounding in the
+   configured `verdict_rain_gate_scope` (`latest` by default), and no loss
+   polygons above threshold. The old all-season positive share is reported as
+   context only, and earlier rain-confounded seasons reduce confidence but do
+   not block under the default scope. These are uncalibrated policy choices
+   based on reasoning, not tuning against the validation suite.
 4. **D1** → otherwise `needs_field_verification` with a reason.
 
 **Confidence** is a heuristic score in `[0, verdict_conf_cap]`. It is an

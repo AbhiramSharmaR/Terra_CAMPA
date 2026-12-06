@@ -476,9 +476,17 @@ class VerdictP1Tests(unittest.TestCase):
         v = self._run(ci_low=-0.01, ci_high=0.12)
         self.assertNotEqual(v["state"], "on_track")
 
-    def test_p1_low_positive_share_fails(self):
+    def test_p1_old_positive_share_is_context_only(self):
+        # With two post seasons both positive, the recent share passes even if
+        # the old all-season share field says 0.50.  The old field must not gate.
         v = self._run(positive_share=0.50)
-        self.assertNotEqual(v["state"], "on_track")
+        self.assertEqual(v["state"], "on_track")
+        context = next(
+            t for t in v["decision_trace"]
+            if t["check"] == "P1_positive_share_context"
+        )
+        self.assertEqual(context["value"], 0.50)
+        self.assertTrue(context["passed"])
 
     def test_p1_rain_confounded_fails(self):
         v = self._run(rain_confounded=True)
@@ -524,7 +532,9 @@ class VerdictP1Tests(unittest.TestCase):
             "P1_min_post_seasons",
             "P1_latest_did",
             "P1_ci_lower_positive",
-            "P1_positive_share",
+            "P1_above_placebo_q95",
+            "P1_recent_positive_share",
+            "P1_positive_share_context",
             "P1_no_rain_confounding",
         ):
             self.assertIn(c, check_names)
@@ -983,8 +993,8 @@ class SuiteTests(unittest.TestCase):
         curves = _detection_curves(rows)
         self.assertIn("greening", curves)
         self.assertEqual(curves["greening"][0]["n"], 2)
-        self.assertEqual(curves["greening"][0]["detected"], 1)
-        self.assertAlmostEqual(curves["greening"][0]["detection_rate"], 0.5)
+        self.assertEqual(curves["greening"][0]["expected_match"], 1)
+        self.assertAlmostEqual(curves["greening"][0]["expected_match_rate"], 0.5)
 
     def test_confusion_matrix_structure(self):
         from src.audit.validation.suite import _confusion_matrix

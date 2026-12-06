@@ -27,16 +27,21 @@ dispatch function so existing tests that mock it continue to work unchanged.
 from __future__ import annotations
 
 import csv
+import errno
 import gzip
+import http.client
 import io
 import json
 import math
 import os
 import re
 import shutil
+import socket
+import ssl
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -86,13 +91,30 @@ class ChirpsError(RuntimeError):
     """Non-fatal CHIRPS acquisition error."""
 
 
+class _FetchHTTPError(Exception):
+    """Raised by :func:`_fetch_url` for HTTP 4xx/5xx responses.
+
+    Carries the status code, response body and headers so the caller can
+    classify and (for 5xx) retry without losing information.
+    """
+
+    def __init__(self, status: int, body: bytes, headers: Any) -> None:
+        self.status = status
+        self.body = body
+        self.headers = headers
+        super().__init__("HTTP %d" % status)
+
+
 def _classify_error(exc: Exception, response_body: bytes | None = None) -> str:
     """Classify a CHIRPS fetch error into one of the defined error classes.
 
     Returns one of: host_unreachable, dataset_unavailable, no_results,
     no_valid_values, http_5xx, http_4xx_other.
     """
-    import socket
+    if isinstance(exc, _FetchHTTPError):
+        if 500 <= exc.status < 600:
+            return _ERR_HTTP_5XX
+        return _ERR_HTTP_4XX_OTHER
     if isinstance(exc, urllib.error.HTTPError):
         if exc.code == 404:
             # Distinguish dataset_unavailable (body mentions unknown datasetID)
@@ -301,34 +323,224 @@ def _read_meta_sidecar(csv_path: Path) -> tuple[list[tuple[int, int]] | None, st
 # ERDDAP method
 # ===========================================================================
 
-def _http_get_real(url: str, timeout_s: float) -> bytes:
+
+def _is_retryable_network_error(exc: Exception) -> bool:
+    """True for network/DNS errors that justify an IPv4 fallback retry.
+
+    Covers unreachable hosts, connection refusal, timeouts and DNS failures
+    — the failure modes observed when an IPv6 address is returned but the
+    network cannot reach it.
+    """
+    if isinstance(exc, (TimeoutError, socket.timeout, ConnectionRefusedError)):
+        return True
+    if isinstance(exc, socket.gaierror):
+        return True
+    if isinstance(exc, OSError):
+        exc_errno = getattr(exc, "errno", None)
+        if exc_errno in (
+            errno.ENETUNREACH,
+            errno.EHOSTUNREACH,
+            errno.ECONNREFUSED,
+            errno.ETIMEDOUT,
+            errno.ECONNRESET,
+        ):
+            return True
+        message = str(exc).lower()
+        return any(
+            phrase in message
+            for phrase in (
+                "network is unreachable", "network unreachable",
+                "no route to host", "host is unreachable", "host unreachable",
+                "connection refused", "timed out", "timeout",
+                "connection reset",
+            )
+        )
+    return False
+
+
+class _FamilyHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection that forces a single address family.
+
+    Overrides :meth:`connect` so address resolution uses *family* only
+    (``AF_INET`` for IPv4, ``AF_UNSPEC`` for the system default).  TLS
+    certificate and hostname verification are preserved through the inherited
+    SSL context and ``server_hostname``.
+    """
+
+    def __init__(
+        self,
+        host: str,
+        port: int | None = None,
+        timeout: float | None = None,
+        family: int = socket.AF_UNSPEC,
+        getaddrinfo: Callable[..., Any] = socket.getaddrinfo,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(host, port=port, timeout=timeout, **kwargs)
+        self._family = family
+        self._getaddrinfo = getaddrinfo
+
+    def connect(self) -> None:
+        infos = self._getaddrinfo(
+            self.host, self.port, family=self._family, type=socket.SOCK_STREAM
+        )
+        last_exc: Exception | None = None
+        sock: socket.socket | None = None
+        for res in infos:
+            af, socktype, proto, _canonname, sa = res
+            try:
+                sock = socket.socket(af, socktype, proto)
+                if self.timeout is not None:
+                    sock.settimeout(self.timeout)
+                sock.connect(sa)
+            except OSError as exc:
+                last_exc = exc
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+                sock = None
+                continue
+            break
+        if sock is None:
+            raise last_exc or OSError(
+                "no address resolved for %s:%d" % (self.host, self.port)
+            )
+        if self._context is not None:
+            sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        self.sock = sock
+
+
+def _fetch_url(
+    url: str,
+    timeout_s: float,
+    family: int = socket.AF_UNSPEC,
+    getaddrinfo: Callable[..., Any] = socket.getaddrinfo,
+) -> bytes:
+    """Fetch *url* over HTTPS, forcing *family* for address resolution.
+
+    Returns the response body bytes on success (2xx).  Raises
+    :class:`_FetchHTTPError` on 4xx/5xx and :class:`OSError` on network,
+    DNS or TLS failure.  TLS certificate and hostname verification are
+    preserved via :func:`ssl.create_default_context` and ``server_hostname``.
+    """
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https":
+        raise ValueError("only https URLs are supported: %s" % url)
+    host = parsed.hostname
+    if host is None:
+        raise ValueError("no host in URL: %s" % url)
+    port = parsed.port or 443
+    path = parsed.path or "/"
+    if parsed.query:
+        path += "?" + parsed.query
+
+    ssl_context = ssl.create_default_context()
+
+    conn = _FamilyHTTPSConnection(
+        host,
+        port=port,
+        timeout=timeout_s,
+        family=family,
+        getaddrinfo=getaddrinfo,
+        context=ssl_context,
+    )
+    try:
+        conn.connect()
+        # ``send`` would otherwise call ``connect`` again (re-resolving with
+        # the default family); suppress it now that the socket is connected.
+        if hasattr(conn, "auto_open"):
+            conn.auto_open = False  # type: ignore[attr-defined]
+        conn.request(
+            "GET",
+            path,
+            headers={"User-Agent": _USER_AGENT, "Connection": "close"},
+        )
+        resp = conn.getresponse()
+        body = resp.read()
+        status = resp.status
+    finally:
+        conn.close()
+
+    if 400 <= status < 500:
+        raise _FetchHTTPError(status, body, resp.headers)
+    if 500 <= status < 600:
+        raise _FetchHTTPError(status, body, resp.headers)
+    return body
+
+
+def _call_getter(
+    getter: Callable[[str, float], bytes],
+    url: str,
+    timeout_s: float,
+    attempts_sink: list | None = None,
+) -> bytes:
+    """Call *getter*, threading ``attempts_sink`` into the real fetch.
+
+    Injected fakes (``http_get``) keep their ``(url, timeout_s)`` signature
+    and never receive ``attempts_sink``; only the real :func:`_http_get_real`
+    records fallback metadata into *attempts_sink*.
+    """
+    if getter is _http_get_real:
+        return _http_get_real(url, timeout_s, attempts_sink=attempts_sink)
+    return getter(url, timeout_s)
+
+
+def _http_get_real(
+    url: str,
+    timeout_s: float,
+    attempts_sink: list | None = None,
+    getaddrinfo: Callable[..., Any] = socket.getaddrinfo,
+) -> bytes:
     """Fetch *url* with retries on network errors and HTTP 5xx.
 
+    The first attempt uses the system's preferred address family (IPv6 then
+    IPv4).  If that fails with a retryable network error (unreachable host,
+    connection refusal, or timeout) and IPv4 has not been tried yet, a single
+    IPv4-forced retry is attempted.  This works around networks where IPv6
+    DNS/connectivity is broken but IPv4 works.
+
     Raises ``ChirpsError`` immediately on HTTP 4xx (never retries).
+    TLS certificate and hostname verification are preserved.
     """
+    host = urllib.parse.urlsplit(url).hostname
     last_exc: Exception | None = None
+    tried_ipv4 = False
     for attempt in range(_MAX_RETRIES):
+        family = socket.AF_INET if tried_ipv4 else socket.AF_UNSPEC
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
-            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-                return resp.read()
-        except urllib.error.HTTPError as exc:
-            if 400 <= exc.code < 500:
-                # Read body for classification before the response is closed.
-                try:
-                    body = exc.read()
-                except Exception:
-                    body = b""
-                error_class = _classify_error(exc, body)
-                body_text = body.decode("utf-8", errors="replace")
+            body = _fetch_url(
+                url,
+                timeout_s,
+                family=family,
+                getaddrinfo=getaddrinfo,
+            )
+            if tried_ipv4 and attempts_sink is not None:
+                attempts_sink.append(
+                    {
+                        "ipv4_fallback": True,
+                        "host": host,
+                        "url": url,
+                    }
+                )
+            return body
+        except _FetchHTTPError as exc:
+            if 400 <= exc.status < 500:
+                error_class = _classify_error(exc, exc.body)
                 raise ChirpsError(
                     "HTTP %d from ERDDAP [%s] — will not retry: %s"
-                    % (exc.code, error_class, url)
+                    % (exc.status, error_class, url)
                 ) from exc
-            # 5xx: retry with backoff
+            # 5xx: retry with backoff (same address family)
             last_exc = exc
         except OSError as exc:
-            last_exc = exc
+            if not tried_ipv4 and _is_retryable_network_error(exc):
+                # IPv6 (or system-preferred) path failed; retry once over IPv4.
+                tried_ipv4 = True
+                last_exc = exc
+            else:
+                last_exc = exc
         if attempt < _MAX_RETRIES - 1:
             time.sleep(_RETRY_BASE_S * (2 ** attempt))
     error_class = _classify_error(last_exc) if last_exc is not None else _ERR_NO_RESULTS
@@ -352,6 +564,7 @@ def _fetch_coverage_end(
     erddap_url: str,
     timeout_s: float,
     http_get: Callable[[str, float], bytes] | None,
+    attempts_sink: list | None = None,
 ) -> str | None:
     """Return the ``time_coverage_end`` for the ERDDAP dataset, cached per URL.
 
@@ -362,7 +575,7 @@ def _fetch_coverage_end(
     das_url = erddap_url.rstrip("/") + ".das"
     getter = http_get if http_get is not None else _http_get_real
     try:
-        raw = getter(das_url, timeout_s)
+        raw = _call_getter(getter, das_url, timeout_s, attempts_sink=attempts_sink)
         result = _parse_das_coverage_end(raw.decode("utf-8", errors="replace"))
     except ChirpsError as exc:
         # dataset_unavailable or host_unreachable from .das — record as None
@@ -526,10 +739,17 @@ _parse_erddap_csv_monthly = _parse_erddap_csv
 
 def _time_to_ym(time_str: str) -> tuple[int, int] | None:
     """Parse ``2022-01-01T00:00:00Z`` → ``(2022, 1)``."""
+    dt = _parse_time(time_str)
+    if dt is None:
+        return None
+    return (dt.year, dt.month)
+
+
+def _parse_time(time_str: str) -> datetime | None:
+    """Parse an ERDDAP time cell once, returning a timezone-aware datetime."""
     try:
-        dt = datetime.fromisoformat(time_str.replace("Z", "+00:00"))
-        return (dt.year, dt.month)
-    except ValueError:
+        return datetime.fromisoformat(str(time_str).strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError):
         return None
 
 
@@ -568,6 +788,7 @@ def _fetch_erddap(
     variable = str(cfg.chirps_erddap_variable)
     timeout_s = float(cfg.http_timeout_s)
     getter = http_get if http_get is not None else _http_get_real
+    attempts: list[dict[str, Any]] = []
 
     west, south, east, north = (float(v) for v in bbox)
 
@@ -583,7 +804,9 @@ def _fetch_erddap(
         used_nearest = False
 
     # Determine coverage end.
-    coverage_end = _fetch_coverage_end(erddap_url, timeout_s, http_get)
+    coverage_end = _fetch_coverage_end(
+        erddap_url, timeout_s, http_get, attempts_sink=attempts
+    )
     coverage_ym = _coverage_end_as_ym(coverage_end)
 
     # Split months into within-coverage and beyond-coverage.
@@ -631,7 +854,9 @@ def _fetch_erddap(
                         erddap_url, variable, rng_start, rng_end, cell_lat, cell_lon
                     )
                     try:
-                        raw = getter(url, timeout_s)
+                        raw = _call_getter(
+                            getter, url, timeout_s, attempts_sink=attempts
+                        )
                     except ChirpsError as exc:
                         err_str = str(exc)
                         # Fail-fast on 4xx: record all months in this range.
@@ -720,6 +945,7 @@ def _fetch_erddap(
         "nearest_cell_fallback": used_nearest,
         "retrieved_utc": retrieved_utc,
         "missing_months": [{"year": e["year"], "month": e["month"]} for e in errors],
+        "attempts": attempts,
     }
     return {
         "rows": rows,
@@ -770,6 +996,47 @@ def _build_erddap_csv_url_daily_month(
     )
 
 
+def _aggregate_daily_to_monthly_detailed(
+    daily_rows: list[dict[str, Any]],
+    year: int,
+) -> tuple[dict[tuple[int, int], float | None], dict[tuple[int, int], list[int]]]:
+    """Aggregate daily rows and report the missing days for each month.
+
+    The day count comes from ``calendar.monthrange(year, month)``; this is the
+    canonical day-count table used for both acceptance and diagnostics.  The
+    returned ``missing`` mapping contains only incomplete months and lists the
+    day-of-month values that were absent or missing-valued.
+    """
+    day_values: dict[tuple[int, int], float] = {}
+    for row in daily_rows:
+        dt = _parse_time(row.get("time", ""))
+        if dt is None or dt.year != int(year):
+            continue
+        precip = row.get("precip")
+        if precip is not None and math.isfinite(float(precip)):
+            day_values[(dt.month, dt.day)] = float(precip)
+
+    result: dict[tuple[int, int], float | None] = {}
+    missing: dict[tuple[int, int], list[int]] = {}
+    for month in range(1, 13):
+        days = _days_in_month(year, month)
+        monthly_total = 0.0
+        missing_days: list[int] = []
+        for day in range(1, days + 1):
+            value = day_values.get((month, day))
+            if value is None:
+                missing_days.append(day)
+            else:
+                monthly_total += value
+        ym = (year, month)
+        if missing_days:
+            result[ym] = None
+            missing[ym] = missing_days
+        else:
+            result[ym] = round(monthly_total, 4)
+    return result, missing
+
+
 def _aggregate_daily_to_monthly(
     daily_rows: list[dict[str, Any]],
     year: int,
@@ -779,33 +1046,7 @@ def _aggregate_daily_to_monthly(
     A month is accepted only when every day of that month is present and
     has a finite non-missing value.  Incomplete months map to None.
     """
-    # Build a dict of (month, day) -> precip
-    day_values: dict[tuple[int, int], float] = {}
-    for row in daily_rows:
-        ym = _time_to_ym(row["time"])
-        if ym is None or ym[0] != year:
-            continue
-        precip = row.get("precip")
-        if precip is not None and math.isfinite(precip):
-            # Extract day from time string
-            try:
-                dt = datetime.fromisoformat(row["time"].replace("Z", "+00:00"))
-                day_values[(dt.month, dt.day)] = precip
-            except ValueError:
-                pass
-
-    result: dict[tuple[int, int], float | None] = {}
-    for month in range(1, 13):
-        days = _days_in_month(year, month)
-        monthly_total = 0.0
-        complete = True
-        for day in range(1, days + 1):
-            v = day_values.get((month, day))
-            if v is None:
-                complete = False
-                break
-            monthly_total += v
-        result[(year, month)] = round(monthly_total, 4) if complete else None
+    result, _missing = _aggregate_daily_to_monthly_detailed(daily_rows, year)
     return result
 
 
@@ -826,6 +1067,7 @@ def _fetch_erddap_daily(
     Returns a result dict compatible with _fetch_erddap output format.
     """
     getter = http_get if http_get is not None else _http_get_real
+    attempts: list[dict[str, Any]] = []
     west, south, east, north = (float(v) for v in bbox)
     plot_cells = _cells_for_bbox(west, south, east, north)
     centre_lon = (west + east) / 2.0
@@ -845,57 +1087,77 @@ def _fetch_erddap_daily(
 
     for cell_lat, cell_lon in plot_cells:
         for year in years_needed:
-            url_year = _build_erddap_csv_url_daily(erddap_url, variable, year, cell_lat, cell_lon)
-            year_ok = False
+            months_in_year = [
+                (year, month) for month in range(1, 13) if (year, month) in months
+            ]
+            url_year = _build_erddap_csv_url_daily(
+                erddap_url, variable, year, cell_lat, cell_lon
+            )
+            monthly: dict[tuple[int, int], float | None] = {}
             try:
-                raw = getter(url_year, timeout_s)
+                raw = _call_getter(
+                    getter, url_year, timeout_s, attempts_sink=attempts
+                )
                 daily_rows = _parse_erddap_csv(raw)
                 # Check for no-valid-values
                 if not any(r.get("precip") is not None for r in daily_rows):
                     raise ChirpsError(
-                        "daily fetch: no valid values for year %d [%s]" % (year, _ERR_NO_VALID_VALUES)
+                        "daily fetch: no valid values for year %d [%s]"
+                        % (year, _ERR_NO_VALID_VALUES)
                     )
-                monthly = _aggregate_daily_to_monthly(daily_rows, year)
-                year_ok = True
-                for (m_year, m_month), total in monthly.items():
-                    ym = (m_year, m_month)
-                    if ym not in months:
-                        continue
-                    cp = _cell_cache_path(erddap_cache_dir, cell_lat, cell_lon, m_year, m_month, dataset_id)
-                    if total is None:
-                        _save_cell_cache(cp, {"precip_mm": None, "source": source_label,
-                                               "incomplete_days": True})
-                    else:
-                        _save_cell_cache(cp, {"precip_mm": total, "source": source_label})
-            except ChirpsError as exc:
-                # Try month by month as fallback
-                months_in_year = [(year, m) for m in range(1, 13) if (year, m) in months]
-                for ym in months_in_year:
-                    # For monthly fallback on a daily dataset, fetch the full
-                    # calendar month day by day (not just the first day).
+                monthly, _missing_by_month = _aggregate_daily_to_monthly_detailed(
+                    daily_rows, year
+                )
+            except ChirpsError:
+                # The full-year response failed.  Every requested month is
+                # retried below with a complete calendar-month request.
+                monthly = {}
+
+            for ym in months_in_year:
+                cp = _cell_cache_path(
+                    erddap_cache_dir, cell_lat, cell_lon,
+                    ym[0], ym[1], dataset_id,
+                )
+                total = monthly.get(ym)
+                if total is not None:
+                    _save_cell_cache(
+                        cp, {"precip_mm": total, "source": source_label}
+                    )
+                    continue
+                # Incomplete or failed full-year response: request the whole
+                # calendar month explicitly.  This is the recovery path that
+                # prevents a truncated year request from poisoning every month.
+                try:
                     url_m = _build_erddap_csv_url_daily_month(
                         erddap_url, variable, ym, cell_lat, cell_lon
                     )
-                    try:
-                        raw_m = getter(url_m, timeout_s)
-                        daily_m = _parse_erddap_csv(raw_m)
-                        monthly_m = _aggregate_daily_to_monthly(daily_m, ym[0])
-                        total_m = monthly_m.get(ym)
-                        cp = _cell_cache_path(erddap_cache_dir, cell_lat, cell_lon,
-                                               ym[0], ym[1], dataset_id)
-                        if total_m is None:
-                            _save_cell_cache(cp, {"precip_mm": None, "source": source_label,
-                                                   "incomplete_days": True})
-                        else:
-                            _save_cell_cache(cp, {"precip_mm": total_m, "source": source_label})
-                    except ChirpsError as exc2:
-                        errors.append({
-                            "year": ym[0], "month": ym[1],
-                            "error": "daily: %s" % exc2,
+                    raw_m = _call_getter(
+                        getter, url_m, timeout_s, attempts_sink=attempts
+                    )
+                    daily_m = _parse_erddap_csv(raw_m)
+                    monthly_m, missing_m = _aggregate_daily_to_monthly_detailed(
+                        daily_m, ym[0]
+                    )
+                    total_m = monthly_m.get(ym)
+                    if total_m is None:
+                        _save_cell_cache(cp, {
+                            "precip_mm": None,
+                            "source": source_label,
+                            "incomplete_days": True,
+                            "missing_days": missing_m.get(ym, []),
                         })
-                        cp = _cell_cache_path(erddap_cache_dir, cell_lat, cell_lon,
-                                               ym[0], ym[1], dataset_id)
-                        _save_cell_cache(cp, {"precip_mm": None, "error": str(exc2)})
+                    else:
+                        _save_cell_cache(
+                            cp, {"precip_mm": total_m, "source": source_label}
+                        )
+                except Exception as exc2:
+                    errors.append({
+                        "year": ym[0], "month": ym[1],
+                        "error": "daily: %s" % exc2,
+                    })
+                    _save_cell_cache(
+                        cp, {"precip_mm": None, "error": str(exc2)}
+                    )
 
     # Aggregate across cells
     retrieved_count = 0
@@ -934,6 +1196,7 @@ def _fetch_erddap_daily(
             "months_requested": len(months),
             "months_retrieved": retrieved_count,
             "nearest_cell_fallback": used_nearest,
+            "attempts": attempts,
         },
         "beyond": [],
     }

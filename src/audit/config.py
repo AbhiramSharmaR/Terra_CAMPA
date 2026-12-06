@@ -129,6 +129,9 @@ _ANALYSIS_FIELDS = (
     "verdict_decline_requires_persist",
     "verdict_conf_cap",
     "verdict_min_control_quality",
+    "verdict_rain_gate_scope",
+    "verdict_recent_seasons",
+    "verdict_min_recent_positive_share",
 )
 
 
@@ -315,6 +318,12 @@ class AuditConfig:
     verdict_decline_requires_persist: bool = True
     verdict_conf_cap: float = 0.90
     verdict_min_control_quality: str = "acceptable"
+    # Policy decisions (uncalibrated): only the latest complete season's rain
+    # flag blocks on_track by default; P1 uses a recent-window positive share
+    # rather than the all-season share.
+    verdict_rain_gate_scope: str = "latest"
+    verdict_recent_seasons: int = 3
+    verdict_min_recent_positive_share: float = 0.66
 
     def __post_init__(self) -> None:
         if self.seasonal_window is None:
@@ -729,6 +738,27 @@ class AuditConfig:
                 "verdict_min_control_quality must be one of: %s."
                 % ", ".join(_CONTROL_QUALITY_LEVELS)
             )
+        rain_scope = str(self.verdict_rain_gate_scope)
+        if rain_scope not in ("latest", "any"):
+            raise ConfigError(
+                "verdict_rain_gate_scope must be 'latest' or 'any'."
+            )
+        object.__setattr__(self, "verdict_rain_gate_scope", rain_scope)
+        object.__setattr__(
+            self,
+            "verdict_recent_seasons",
+            _as_positive_int(self.verdict_recent_seasons, "verdict_recent_seasons"),
+        )
+        recent_share = _as_positive_float(
+            self.verdict_min_recent_positive_share,
+            "verdict_min_recent_positive_share",
+            allow_zero=True,
+        )
+        if recent_share > 1.0:
+            raise ConfigError(
+                "verdict_min_recent_positive_share must be in [0, 1]."
+            )
+        object.__setattr__(self, "verdict_min_recent_positive_share", recent_share)
 
 
     def to_dict(self) -> dict[str, Any]:

@@ -132,20 +132,12 @@ class TestRetryBehaviorFix4(unittest.TestCase):
 
     def _count_calls_on_4xx(self, code: int) -> int:
         from src.audit.sources.chirps import _http_get_real, _MAX_RETRIES
-        call_count = 0
-
-        def fake_urlopen(req, timeout):
-            nonlocal call_count
-            call_count += 1
-            raise urllib.error.HTTPError(
-                url="http://test", code=code, msg="Error",
-                hdrs=None, fp=None,
-            )
-
-        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        from src.audit.sources.chirps import _FetchHTTPError
+        error = _FetchHTTPError(code, b"Error", {})
+        with mock.patch("src.audit.sources.chirps._fetch_url", side_effect=error) as fetch:
             with self.assertRaises(ChirpsError):
-                _http_get_real("http://test", 5.0)
-        return call_count
+                _http_get_real("https://test", 5.0)
+        return fetch.call_count
 
     def test_404_not_retried(self):
         self.assertEqual(self._count_calls_on_4xx(404), 1)
@@ -155,36 +147,21 @@ class TestRetryBehaviorFix4(unittest.TestCase):
 
     def test_5xx_retried_bounded(self):
         from src.audit.sources.chirps import _http_get_real, _MAX_RETRIES
-        call_count = 0
-
-        def fake_urlopen(req, timeout):
-            nonlocal call_count
-            call_count += 1
-            raise urllib.error.HTTPError(
-                url="http://test", code=503, msg="Unavailable",
-                hdrs=None, fp=None,
-            )
-
-        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen), \
-             mock.patch("time.sleep"):
+        from src.audit.sources.chirps import _FetchHTTPError
+        error = _FetchHTTPError(503, b"Unavailable", {})
+        with mock.patch("src.audit.sources.chirps._fetch_url", side_effect=error) as fetch, \
+             mock.patch("src.audit.sources.chirps.time.sleep"):
             with self.assertRaises(ChirpsError):
-                _http_get_real("http://test", 5.0)
-        self.assertEqual(call_count, _MAX_RETRIES)
+                _http_get_real("https://test", 5.0)
+        self.assertEqual(fetch.call_count, _MAX_RETRIES)
 
     def test_oserror_retried_bounded(self):
         from src.audit.sources.chirps import _http_get_real, _MAX_RETRIES
-        call_count = 0
-
-        def fake_urlopen(req, timeout):
-            nonlocal call_count
-            call_count += 1
-            raise OSError("Connection reset")
-
-        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen), \
-             mock.patch("time.sleep"):
+        with mock.patch("src.audit.sources.chirps._fetch_url", side_effect=OSError("Connection reset")) as fetch, \
+             mock.patch("src.audit.sources.chirps.time.sleep"):
             with self.assertRaises(ChirpsError):
-                _http_get_real("http://test", 5.0)
-        self.assertEqual(call_count, _MAX_RETRIES)
+                _http_get_real("https://test", 5.0)
+        self.assertEqual(fetch.call_count, _MAX_RETRIES)
 
 
 # ---------------------------------------------------------------------------

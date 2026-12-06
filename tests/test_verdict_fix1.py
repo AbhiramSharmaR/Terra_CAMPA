@@ -113,13 +113,14 @@ class TestExampleLongSeasonCount(unittest.TestCase):
         self.assertIn("data_quality_score", es)
 
     def test_reasons_include_expected_failures(self):
-        """Reasons should reflect: positive_share below 0.66, rain confounded."""
+        """The remaining P1 failure is the latest DiD vs placebo q95."""
         v = self._run()
         reason_text = " ".join(v["reasons"]).lower()
-        # positive_share = 0.4 < 0.66
-        self.assertIn("positive_share", reason_text)
-        # At least one rain-confounded season
-        self.assertIn("rainfall-confounded", reason_text)
+        self.assertIn("placebo", reason_text)
+        # The recent-window share passes (2 of 3) and the old all-season share
+        # is context only, so neither appears as a blocking reason.
+        self.assertNotIn("positive_share", reason_text)
+        self.assertNotIn("rainfall-confounded", reason_text)
 
     def test_latest_did_approximately_0033(self):
         """Latest DiD for 2025 season is approximately +0.0325."""
@@ -145,7 +146,12 @@ class TestExampleLongSeasonCount(unittest.TestCase):
         """decision_trace includes P1 checks explaining the verdict."""
         v = self._run()
         check_names = {t["check"] for t in v["decision_trace"]}
-        for expected in ("P1_above_placebo_q95", "P1_positive_share", "P1_no_rain_confounding"):
+        for expected in (
+            "P1_above_placebo_q95",
+            "P1_recent_positive_share",
+            "P1_positive_share_context",
+            "P1_no_rain_confounding",
+        ):
             self.assertIn(expected, check_names, "Missing trace entry: %s" % expected)
 
 
@@ -486,11 +492,16 @@ class TestPlaceboP95Reading(unittest.TestCase):
         self.assertIn("p95", reasons_text)
         self.assertNotIn("None", reasons_text)
 
-    def test_low_positive_share_blocks_on_track(self):
+    def test_low_all_season_positive_share_is_context_only(self):
         ar = _build_on_track_result()
         ar["persistence"]["positive_share"] = 0.4
         v = self._run(ar)
-        self.assertNotEqual(v["state"], "on_track")
+        self.assertEqual(v["state"], "on_track")
+        context = next(
+            t for t in v["decision_trace"]
+            if t["check"] == "P1_positive_share_context"
+        )
+        self.assertEqual(context["value"], 0.4)
 
     def test_rain_confounded_blocks_on_track(self):
         ar = _build_on_track_result()
@@ -529,15 +540,15 @@ class TestNeedsFieldConfidenceNull(unittest.TestCase):
 
     def test_needs_field_from_d1_has_null_confidence(self):
         """needs_field_verification from D1 (P1 failures) has null confidence."""
-        # Fail only P1_positive_share; all G1 pass
-        v = self._run(positive_share=0.3, n_post_seasons=2)
+        # Fail only P1_latest_did; all G1 pass
+        v = self._run(latest_did=0.01, n_post_seasons=2)
         self.assertEqual(v["state"], "needs_field_verification")
         self.assertIsNone(v["confidence"])
         self.assertEqual(v["confidence_label"], "not_applicable")
 
     def test_needs_field_has_evidence_summary(self):
         """needs_field_verification includes evidence_summary."""
-        v = self._run(positive_share=0.3)
+        v = self._run(latest_did=0.01)
         es = v.get("evidence_summary")
         self.assertIsNotNone(es)
         self.assertIn("data_quality_score", es)

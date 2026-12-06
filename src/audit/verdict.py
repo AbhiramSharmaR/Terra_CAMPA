@@ -217,15 +217,73 @@ def _placebo_q95(audit_result: Mapping[str, Any]) -> float | None:
 
 
 def _encroachment_polygons(audit_result: Mapping[str, Any]) -> list[dict]:
-    """Return persistent change polygons from the encroachment section."""
+    """Return per-polygon records embedded in the encroachment section.
+
+    New Phase 4 results write a lightweight ``polygons`` list of feature
+    properties (no geometry).  Older results do not have it; callers then fall
+    back to the global S1 summary as before.
+    """
     encroachment = audit_result.get("encroachment")
     if not isinstance(encroachment, Mapping):
         return []
-    summary = encroachment.get("summary") or {}
-    # We need the actual polygon list; it lives in changes.geojson but the
-    # summary totals are in the encroachment section.  For the verdict engine
-    # we work from the summary totals and the per-class areas.
+    for container in (encroachment, encroachment.get("summary") or {}):
+        if not isinstance(container, Mapping):
+            continue
+        for key in ("polygons", "change_polygons", "features"):
+            records = container.get(key)
+            if isinstance(records, list):
+                return [
+                    dict(item) for item in records if isinstance(item, Mapping)
+                ]
     return []
+
+
+def _polygon_s1_support(
+    audit_result: Mapping[str, Any],
+    encroach_classes: Sequence[str],
+) -> tuple[bool, str, dict[str, Any]]:
+    """Return (supported, source, details) for N1a's independent-signal check.
+
+    Per-polygon ``s1_support`` is used when any qualifying encroachment
+    polygon carries the field.  The global summary availability is only a
+    fallback for older results that have no per-polygon value.
+    """
+    values: list[bool] = []
+    n_qualifying = 0
+    for record in _encroachment_polygons(audit_result):
+        change_class = record.get("change_class")
+        if change_class not in encroach_classes:
+            continue
+        n_pixels = _as_int(record.get("n_pixels"))
+        if n_pixels is not None and n_pixels <= 0:
+            continue
+        n_qualifying += 1
+        value = record.get("s1_support")
+        if value is not None:
+            values.append(bool(value))
+    if values:
+        return (
+            any(values),
+            "polygon",
+            {
+                "n_qualifying_polygons": n_qualifying,
+                "n_polygons_with_s1": len(values),
+                "n_supported_polygons": sum(1 for v in values if v),
+            },
+        )
+    summary = (audit_result.get("encroachment") or {}).get("summary") or {}
+    if not isinstance(summary, Mapping):
+        summary = {}
+    global_available = bool((summary.get("s1") or {}).get("available", False))
+    return (
+        global_available,
+        "global_fallback",
+        {
+            "n_qualifying_polygons": n_qualifying,
+            "n_polygons_with_s1": 0,
+            "n_supported_polygons": 0,
+        },
+    )
 
 
 def _encroachment_totals(audit_result: Mapping[str, Any]) -> dict[str, Any]:
@@ -256,6 +314,33 @@ def _rain_confounded(post_seasons: list[dict]) -> bool | None:
     if not flags:
         return None
     return any(flags)
+
+
+def _rain_scope(
+    post_seasons: list[dict],
+    scope: str,
+) -> tuple[bool | None, bool | None, list[int]]:
+    """Return (gate_flag, latest_flag, earlier_flagged_years).
+
+    ``scope='latest'`` blocks on the latest complete season only.  Earlier
+    flagged seasons are still reported as context and still reduce confidence
+    through ``_rain_confounded``.  ``scope='any'`` preserves the old gate.
+    """
+    latest_flag: bool | None = None
+    earlier: list[int] = []
+    if post_seasons:
+        rain = post_seasons[-1].get("rain") or {}
+        value = rain.get("confounded")
+        latest_flag = bool(value) if value is not None else None
+    for season in post_seasons[:-1]:
+        rain = season.get("rain") or {}
+        if rain.get("confounded") is True:
+            year = _as_int(season.get("season_year"))
+            if year is not None:
+                earlier.append(year)
+    if scope == "any":
+        return _rain_confounded(post_seasons), latest_flag, earlier
+    return latest_flag, latest_flag, earlier
 
 
 # ---------------------------------------------------------------------------
@@ -439,9 +524,11 @@ def _check_n1(
     cal_p = (100.0 - cal_percentile) / 100.0 if cal_percentile is not None else None
     cal_support = cal_p is not None and cal_p <= 0.05
 
-    # S1 support
-    s1_info = summary.get("s1") or {}
-    s1_support = s1_info.get("available", False)
+    # S1 support: prefer the polygon's own s1_support when Phase 4 embedded
+    # per-polygon records; only older results fall back to global availability.
+    s1_support, s1_source, s1_details = _polygon_s1_support(
+        audit_result, encroach_classes
+    )
 
     # Hansen support
     hansen_info = summary.get("hansen") or {}
@@ -467,10 +554,23 @@ def _check_n1(
     trace.append(_trace_entry(
         "N1a_independent_signal",
         independent_signal,
-        "cal_p=%.4f cal_support=%s s1=%s hansen=%s"
-        % (cal_p if cal_p is not None else -1.0, cal_support, s1_support, hansen_support),
-        value={"cal_p": cal_p, "s1": s1_support, "hansen": hansen_support},
-        source_key="encroachment.calibration",
+        "cal_p=%.4f cal_support=%s s1=%s (source=%s, polygons_with_s1=%d) hansen=%s"
+        % (
+            cal_p if cal_p is not None else -1.0,
+            cal_support,
+            s1_support,
+            s1_source,
+            s1_details.get("n_polygons_with_s1", 0),
+            hansen_support,
+        ),
+        value={
+            "cal_p": cal_p,
+            "s1": s1_support,
+            "s1_source": s1_source,
+            "s1_details": s1_details,
+            "hansen": hansen_support,
+        },
+        source_key="encroachment.summary.polygons[].s1_support",
     ))
 
     evidence.append(_evidence_item(
@@ -657,35 +757,115 @@ def _check_p1(
                 % (latest_did if latest_did is not None else float("nan"), placebo_q95_val)
             )
 
-    # P1.5: positive_share >= 0.66
+    # P1.5: recent-window positive share.
+    # Policy: slow early years are expected, so the gate uses the latest
+    # min(verdict_recent_seasons, n_post) complete seasons.  The all-season
+    # positive_share remains visible as context but no longer blocks.
     persistence = audit_result.get("persistence") or {}
-    positive_share = _as_float(persistence.get("positive_share"))
-    p1_ps_ok = positive_share is not None and positive_share >= 0.66
+    all_positive_share = _as_float(persistence.get("positive_share"))
+    recent_n = min(
+        max(int(getattr(cfg, "verdict_recent_seasons", 3)), 0),
+        n_post,
+    )
+    recent_rows = post_seasons[-recent_n:] if recent_n > 0 else []
+    recent_positive = 0
+    for season in recent_rows:
+        did_value = _as_float(season.get("did"))
+        if did_value is not None and did_value > 0.0:
+            recent_positive += 1
+    recent_share = (
+        recent_positive / float(recent_n) if recent_n > 0 else None
+    )
+    min_recent_share = float(
+        getattr(cfg, "verdict_min_recent_positive_share", 0.66)
+    )
+    p1_ps_ok = (
+        recent_share is not None and recent_share >= min_recent_share
+    )
     trace.append(_trace_entry(
-        "P1_positive_share",
+        "P1_recent_positive_share",
         p1_ps_ok,
-        "positive_share=%s" % positive_share,
-        value=positive_share,
-        source_key="persistence.positive_share",
+        "latest %d complete season(s): %d positive -> share=%.2f, min=%.2f"
+        % (
+            recent_n,
+            recent_positive,
+            recent_share if recent_share is not None else float("nan"),
+            min_recent_share,
+        ),
+        value={
+            "recent_seasons": recent_n,
+            "n_positive": recent_positive,
+            "recent_positive_share": recent_share,
+            "min_recent_positive_share": min_recent_share,
+        },
+        source_key="inference.seasons[*].did",
     ))
     if not p1_ps_ok:
         failing.append(
-            "positive_share %s is below 0.66"
-            % ("%.2f" % positive_share if positive_share is not None else "n/a")
+            "recent positive_share %s (%d of %d) is below %.2f"
+            % (
+                "%.2f" % recent_share if recent_share is not None else "n/a",
+                recent_positive,
+                recent_n,
+                min_recent_share,
+            )
         )
+    trace.append(_trace_entry(
+        "P1_positive_share_context",
+        True,
+        "context only (not a gate): all-season positive_share=%s"
+        % (
+            "%.2f" % all_positive_share
+            if all_positive_share is not None
+            else "n/a"
+        ),
+        value=all_positive_share,
+        source_key="persistence.positive_share",
+    ))
 
-    # P1.6: no rain confounding
-    rain_flag = _rain_confounded(post_seasons)
-    p1_rain_ok = rain_flag is not True
+    # P1.6: no rain confounding in the configured scope.
+    scope = str(getattr(cfg, "verdict_rain_gate_scope", "latest"))
+    rain_gate_flag, latest_rain_flag, earlier_flagged = _rain_scope(
+        post_seasons, scope
+    )
+    p1_rain_ok = rain_gate_flag is not True
     trace.append(_trace_entry(
         "P1_no_rain_confounding",
         p1_rain_ok,
-        "rain_confounded=%s" % rain_flag,
-        value=rain_flag,
+        "scope=%s latest=%s earlier_flagged=%s gate=%s"
+        % (
+            scope,
+            latest_rain_flag,
+            earlier_flagged or "none",
+            rain_gate_flag,
+        ),
+        value={
+            "scope": scope,
+            "latest": latest_rain_flag,
+            "earlier_flagged_years": earlier_flagged,
+            "gate": rain_gate_flag,
+        },
         source_key="inference.seasons[*].rain.confounded",
     ))
     if not p1_rain_ok:
-        failing.append("at least one season is flagged as rainfall-confounded")
+        if scope == "latest":
+            failing.append(
+                "the latest complete season is flagged as rainfall-confounded"
+            )
+        else:
+            failing.append(
+                "at least one season is flagged as rainfall-confounded"
+            )
+    if earlier_flagged:
+        evidence.append(_evidence_item(
+            "rain_earlier_context",
+            "context",
+            "uncertain",
+            "rain-confounded earlier seasons: %s"
+            % ", ".join(str(year) for year in earlier_flagged),
+            value=earlier_flagged,
+            source_key="inference.seasons[*].rain.confounded",
+        ))
 
     # P1.7: no loss polygons above threshold (small transient flags recorded as context)
     encroachment = audit_result.get("encroachment") or {}
@@ -915,6 +1095,9 @@ def run_verdict(
     phase_mode = _phase_mode(audit_result)
     post_seasons = _complete_post_seasons(audit_result)
     rain_flag = _rain_confounded(post_seasons)
+    _rain_gate_flag, latest_rain_flag, _earlier_rain = _rain_scope(
+        post_seasons, str(getattr(cfg, "verdict_rain_gate_scope", "latest"))
+    )
 
     # --- G1 gates ---
     g1_failures = _check_g1(audit_result, cfg, trace, evidence)
@@ -987,6 +1170,11 @@ def run_verdict(
         "verdict_decline_requires_persist": bool(getattr(cfg, "verdict_decline_requires_persist", True)),
         "verdict_conf_cap": float(getattr(cfg, "verdict_conf_cap", 0.90)),
         "verdict_min_control_quality": str(getattr(cfg, "verdict_min_control_quality", "acceptable")),
+        "verdict_rain_gate_scope": str(getattr(cfg, "verdict_rain_gate_scope", "latest")),
+        "verdict_recent_seasons": int(getattr(cfg, "verdict_recent_seasons", 3)),
+        "verdict_min_recent_positive_share": float(
+            getattr(cfg, "verdict_min_recent_positive_share", 0.66)
+        ),
     }
 
     data_quality = {
@@ -1022,6 +1210,16 @@ def run_verdict(
     if rain_flag is None:
         limitations.append(
             "Rainfall comparison unavailable; confounding cannot be assessed."
+        )
+    elif latest_rain_flag is None:
+        limitations.append(
+            "Rainfall comparison unavailable for the latest complete season; "
+            "rain confounding for that season cannot be assessed."
+        )
+    if str(getattr(cfg, "verdict_rain_gate_scope", "latest")) == "latest":
+        limitations.append(
+            "Rain gate policy: only the latest complete season blocks on_track; "
+            "earlier rain-confounded seasons are context and reduce confidence."
         )
 
     return {
