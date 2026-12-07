@@ -1438,3 +1438,237 @@ and hostname verification. At most three total attempts are made per request,
 using the existing exponential backoff; HTTP 4xx responses are never retried.
 `details.attempts` records `ipv4_fallback` only after an IPv4 request succeeds.
 The address resolver is injectable for offline tests.
+
+
+# Phase 5B contracts (additive)
+
+Phase 5B adds a frozen report summary, a one-page PDF report package, a report
+verifier, a synthetic demo-set runner and a portfolio runner.  Nothing here
+changes Phase 5A hashes, bundle contents or the acquisition fingerprint.
+
+## 5B.1 `summary.json` (frozen, schema `1.0`)
+
+Code: `src.audit.report.summary` (`SCHEMA_VERSION`, `build_summary`,
+`validate_summary`).  Example:
+[`examples/summary.example.json`](examples/summary.example.json).
+
+`build_summary(bundle_dir)` reads **only** `provenance.json`,
+`audit_result.json`, `verdict.json` and `plot.json` from the bundle root.  It
+is read-only and does not verify hashes (the report/verify CLIs do).  Missing
+source fields become `null`; values are never invented.
+
+Top-level keys (all required):
+
+| Key | Type | Source |
+|---|---|---|
+| `schema_version` | string | always `"1.0"` |
+| `plot_id` | string or null | `provenance.plot_id`, then `plot.json` |
+| `name` | string or null | `plot.json.name` |
+| `synthetic` | boolean or null | `plot.json.synthetic` |
+| `injection` | object or null | `plot.json.metadata.injection` when synthetic |
+| `source_note` | string or null | `plot.json.source_note` |
+| `verdict` | object | `verdict.json` |
+| `phase_mode` | string or null | `verdict.json.phase_mode` |
+| `boundary` | object | `audit_result.boundary` |
+| `key_metrics` | object | `audit_result` inference/control/changes/persistence |
+| `seasons` | array | complete post-planting `audit_result.inference.seasons` |
+| `hashes` | object | `provenance.json` |
+| `code` | object | `provenance.code_commit` / `code_dirty` |
+| `files` | array of strings | `provenance.files[].path` |
+| `warnings` | array of strings | provenance dirty warning + section warnings |
+| `limitations` | array of strings or null | `audit_result.limitations` |
+| `generated_utc` | string | build time, `YYYY-MM-DDTHH:MM:SSZ` |
+
+Nested required keys:
+
+* `verdict`: `state`, `confidence`, `confidence_label`, `headline`, `reasons`,
+  `data_sufficiency`, `evidence_summary`, `evidence`.
+* `boundary`: `area_ha`, `centroid_lonlat`, `bbox_lonlat`, `reported_area_ha`,
+  `area_discrepancy_pct`, `small_plot_flag`.
+* `key_metrics`: `latest_season`, `years_since_planting`, `did`, `ci_low`,
+  `ci_high`, `placebo_p95`, `observed_percentile_in_placebo`, `positive_share`,
+  `recent_positive_share`, `n_post_seasons`, `control_quality`,
+  `matched_plot_fraction`, `change_area_ha_by_class`,
+  `hansen_loss_after_planting_ha`, `baseline_reliability`.
+* `seasons[]`: `year`, `did`, `ci_low`, `ci_high`, `plot_ndvi`,
+  `control_ndvi`, `rain_confounded`.
+* `hashes`: `bundle_sha256`, `result_core_sha256`, `boundary_sha256`,
+  `entry_sha256`, `config_hash`.
+* `code`: `commit`, `dirty`.
+
+`injection` is `{name, seed, parameters}` copied from
+`plot.json.metadata.injection`; it is `null` for non-synthetic plots or when
+the metadata is absent.  The bundle does not contain `injection_truth.json`.
+
+`seasons` mirrors the Phase 5A verdict gate exactly: a row is included when
+`complete` is not `false`, `is_baseline` is not `true`, and
+`years_since_planting` is not `<= 0`.  `plot_ndvi` / `control_ndvi` are matched
+from `audit_result.trajectory.seasons` by year.  `placebo_p95` comes from
+`inference.placebo.seasons[<latest year>].robust.p95`.
+
+`validate_summary(summary)` returns a list of structural problems (empty =
+valid); it checks key presence, types, verdict state membership, confidence
+range `[0, 1]`, and 64-character lowercase hex hashes.  The example file and
+every built summary must validate.
+
+## 5B.2 Report package and `make_report`
+
+Code: `src.audit.report.make_report` (`build_report`, `main`).
+
+```
+python -m src.audit.report.make_report --plot-dir data/audit/<plot_id> \
+    [--bundle <bundle_id>|latest] [--out-root data/audit]
+```
+
+The report is written **outside** the hashed bundle so `verify_bundle` stays
+valid:
+
+```
+<plot-dir>/reports/<bundle_id>/report.pdf
+<plot-dir>/reports/<bundle_id>/summary.json
+<plot-dir>/reports/<bundle_id>/report.json
+<plot-dir>/reports/<bundle_id>/figures/{map,trajectory,did,qr}.png
+```
+
+The PDF is exactly one A4 page.  It contains the plot name/id, a synthetic
+banner when `plot.json.synthetic` is true, the verdict badge and headline,
+the map/trajectory/DiD figures, an evidence table, a key-numbers strip, a
+provenance box with a QR code, and the two fixed limitation sentences.
+
+**Figures are always rendered in a child process** (`figure_worker.py`,
+following the Phase 2-4 `charts.py` / `chart_worker.py` pattern).  A failed or
+crashed figure becomes a labelled placeholder box plus a `CHART_FAILED`
+warning in `report.json`; it never aborts the report.  The child environment
+prepends the conda env's `Library/bin` and sets `GDAL_DATA` so direct
+`python.exe` invocations load the matching BLAS/GDAL DLLs.
+
+`report.json` is additive and contains:
+
+| Key | Meaning |
+|---|---|
+| `schema_version` | `"1.0"` |
+| `pdf_sha256` | SHA-256 of `report.pdf` |
+| `bytes` | PDF size |
+| `bundle_id` | bundle directory name |
+| `bundle_sha256` | `provenance.bundle_sha256` |
+| `qr_payload` | `geospectra:v1:<plot_id>:<bundle_id>:<bundle_sha256>` |
+| `generated_utc` | report build time |
+| `figures_status` | per-figure `ok` or `failed: CHART_FAILED ...` |
+| `figure_files` | per-figure relative path or `null` |
+
+The QR payload is offline-verifiable: it names the plot, bundle and bundle
+hash.  Mapping a payload to a hosted URL is future work and is intentionally
+not encoded in v1.
+
+Exit codes: `0` report produced and bundle verified; `1` usage or no bundle;
+`2` report still produced but the bundle failed verification.  A failed
+verification also draws a prominent red banner ("BUNDLE VERIFICATION FAILED")
+on the PDF.
+
+Generated text must not contain `forest`, `survival` or legal-claim wording,
+except the fixed second limitation sentence and the fixed footer disclaimer.
+`make_report` defensively filters verdict headlines, source notes and evidence
+statements through `_claims_safe`.
+
+## 5B.3 `verify_report`
+
+Code: `src.audit.report.verify_report`.
+
+```
+python -m src.audit.report.verify_report data/audit/<plot_id>/reports/<bundle_id>
+```
+
+Checks, in order:
+
+1. `report.pdf` SHA-256 equals `report.json.pdf_sha256`.
+2. `report.json.bundle_sha256` equals the bundle's `provenance.json`
+   `bundle_sha256`.
+3. `report.json.qr_payload` matches
+   `geospectra:v1:<plot_id>:<bundle_id>:<bundle_sha256>` and agrees with the
+   bundle.
+4. `verify_bundle` passes on `<plot-dir>/bundles/<bundle_id>`.
+
+It prints `PASS` or a precise failure list and exits `0` / `1`.  It never
+writes to the bundle or the report package.
+
+## 5B.4 `demo_set`
+
+Code: `src.audit.demo_set`.
+
+```
+python -m src.audit.demo_set --source-plot data/audit/example/plot.json \
+    --out-root data/audit/demo [--dry-run] [--only ID ...] [--max-runs N]
+```
+
+The demo set is a fixed seven-entry collection derived from one source plot:
+
+| Entry | Scenario | Parameters |
+|---|---|---|
+| `01-null-control` | `null` | none |
+| `02-greening-strong` | `greening` | `delta_final=0.08` |
+| `03-greening-weak` | `greening` | `delta_final=0.03` |
+| `04-step-loss-strong` | `step_loss` | `m=0.20, f=0.5, bsi_rise=0.08` |
+| `05-step-loss-weak` | `step_loss` | `m=0.10, f=0.5, bsi_rise=0.08` |
+| `06-encroach-patch` | `encroach_patch` | `k=10` |
+| `07-transient-dip` | `transient_dip` | `n_transient=2` |
+
+Each entry is injected with the Phase 5A harness into
+`<out-root>/<injected-plot-id>/`, audited with `run_audit.main([...])` and
+reported with `make_report.build_report(...)`, both in-process.  Figures stay
+in child processes.  The source cache is only read.
+
+`injection_date` in a plan entry is either an explicit ISO date (validated
+strictly) or one of the rule names `auto`, `plantation_start`,
+`first_scene_270d`, `seeded_random`.  Rule names mean "use the scenario
+default computed by the injection harness"; this keeps the plan valid for
+source plots with different scene calendars.  The dry run previews the
+resolved date but does not pass it.
+
+The run writes:
+
+```
+<out-root>/demo_set.json   machine-readable index
+<out-root>/demo_set.md     human summary table
+```
+
+Each entry records the injection date, the harness `expected_verdict`
+(`null` means no mismatch penalty), the actual verdict state, a match flag,
+bundle id/hash, report paths and figure status.  One failed entry is recorded
+and does not stop the rest.  Exit codes: `0` all entries succeeded, `1` at
+least one entry failed, `2` usage/source-cache error.  The dry run always
+exits `0` and writes nothing.
+
+## 5B.5 `portfolio`
+
+Code: `src.audit.portfolio`.
+
+```
+python -m src.audit.portfolio --plots-dir data/audit/demo [--reuse] \
+    [--out-dir DIR] [--no-figures] [--max-plots N]
+```
+
+Scans immediate subdirectories of `--plots-dir` that contain `plot.json`
+(passing a single plot directory also works).  For each plot:
+
+- With `--reuse`, the newest complete report package is checked with
+  `verify_report`; a valid package is reused unchanged.
+- A missing or invalid package is rebuilt in-process with
+  `run_audit.main([...])` and `make_report.build_report(...)`.
+
+Outputs, defaulting to `<plots-dir>/portfolio/`:
+
+```
+portfolio.json            index: per-plot verdict, confidence, bundle, report paths
+portfolio.md              human summary table
+portfolio_overview.png    verdict-state matrix (unless --no-figures)
+```
+
+The overview figure is rendered by `figure_worker.py` with
+`kind="overview"`; matplotlib stays in the child process.  A failed overview
+sets `overview_status` to `failed: CHART_FAILED ...` but the index is still
+written.  Exit codes: `0` all plots ok, `1` at least one plot errored, `2`
+usage or scan error.
+
+
+
+

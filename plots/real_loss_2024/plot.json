@@ -1,0 +1,19 @@
+{
+  "schema_version": "1.0",
+  "plot_id": "real_loss_2024",
+  "name": "Real satellite-observed land-cover loss, 2024 (detection backtest)",
+  "boundary": {
+    "path": "boundary.geojson"
+  },
+  "plantation_start_date": "2022-01-01",
+  "audit_end_date": "2025-04-30",
+  "reported_area_ha": null,
+  "synthetic": false,
+  "source_note": "Real loss event flagged by Hansen GFC (loss year 2024) inside the cached Bengaluru-south grid. NOT a plantation: plantation_start_date is an arbitrary earlier date that only fixes the baseline for a detection backtest. Boundary derived from the Hansen patch plus 20 m, so Hansen overlap is not independent evidence.",
+  "expected_verdict": null,
+  "metadata": {
+    "purpose": "clearing_backtest",
+    "boundary_provenance": "derived_from_hansen_patch",
+    "hansen_loss_year": 2024
+  }
+}

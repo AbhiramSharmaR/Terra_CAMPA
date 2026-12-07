@@ -1,0 +1,123 @@
+{
+  "boundary": {
+    "area_discrepancy_pct": -0.11696423571091463,
+    "area_ha": 3.9953214305715634,
+    "bbox_lonlat": [
+      77.59907005290387,
+      12.849087530441562,
+      77.60092995366274,
+      12.850912467592925
+    ],
+    "centroid_lonlat": [
+      77.59999999979706,
+      12.849999999432812
+    ],
+    "reported_area_ha": 4.0,
+    "small_plot_flag": false
+  },
+  "code": {
+    "commit": "f6fa8fa895b8882771df6cb4fdbd68f127894493",
+    "dirty": true
+  },
+  "files": [
+    "acquisition_manifest.json",
+    "analysis_manifest.json",
+    "annual_summary.csv",
+    "audit_result.json",
+    "boundary.geojson",
+    "changes.geojson",
+    "charts/changes.png",
+    "charts/inference.png",
+    "charts/trajectory.png",
+    "config.json",
+    "control_report.json",
+    "cover_fractions.csv",
+    "did_seasons.csv",
+    "encroachment.geojson",
+    "environment.json",
+    "persistence.json",
+    "placebo_summary.json",
+    "plot.json",
+    "reproduce.md",
+    "s1_series.csv",
+    "s2_series.csv",
+    "verdict.json"
+  ],
+  "generated_utc": "2026-01-01T00:00:00Z",
+  "hashes": {
+    "boundary_sha256": "05c912e067299a78217f3b7ffabf7cf5bed8088ab55a25ff243280e20ff56d2a",
+    "bundle_sha256": "08b66cbef7f7bd1b1e120741313e2e93d7aa793dfb61ca4f10ea319ec3b20fb6",
+    "config_hash": "9fc3e8c581408a44594371612cd1d7d1180d3843a4df9f50d693e0bf86cb1eb7",
+    "entry_sha256": "5f77d47f8a2d41c27e681002e8ef7969cc76df0af84731c3af1863fa128b82d7",
+    "result_core_sha256": "ebdfc7dc8006c1df69f510be4aacde8656cca9c72223c403b97c81a03c2da6bb"
+  },
+  "injection": null,
+  "key_metrics": {
+    "baseline_reliability": "ok",
+    "change_area_ha_by_class": {
+      "bare_or_cleared": 0.0,
+      "built_up_like": 0.0,
+      "vegetation_loss_other": 0.0
+    },
+    "ci_high": 0.011070618283456606,
+    "ci_low": -0.011230778920990024,
+    "control_quality": "good",
+    "did": 0.0003948341633867123,
+    "hansen_loss_after_planting_ha": 0.0,
+    "latest_season": 2023,
+    "matched_plot_fraction": 1.0,
+    "n_post_seasons": 1,
+    "observed_percentile_in_placebo": 100.0,
+    "placebo_p95": 0.09656290281113482,
+    "positive_share": 1.0,
+    "recent_positive_share": 1.0,
+    "years_since_planting": 0.665298
+  },
+  "limitations": [
+    "Sentinel-2 at 10 m cannot resolve individual saplings; early-year output is a greening trajectory relative to baseline and control, not a forest classification.",
+    "Decision support and triage evidence for auditors, not a replacement for field inspection."
+  ],
+  "name": "Synthetic pipeline smoke-test plot",
+  "phase_mode": "greening_trajectory",
+  "plot_id": "example",
+  "schema_version": "1.0",
+  "seasons": [
+    {
+      "ci_high": 0.011070618283456606,
+      "ci_low": -0.011230778920990024,
+      "control_ndvi": 0.31544701996133184,
+      "did": 0.0003948341633867123,
+      "plot_ndvi": 0.3074860193580389,
+      "rain_confounded": false,
+      "year": 2023
+    }
+  ],
+  "source_note": "Synthetic 200 m x 200 m square near Bengaluru; no real planting. Used only to smoke-test the Phase 1 pipeline.",
+  "synthetic": true,
+  "verdict": {
+    "confidence": 0.6667,
+    "confidence_label": "medium",
+    "data_sufficiency": null,
+    "evidence": [
+      {
+        "id": "area_discrepancy",
+        "interval": null,
+        "source_file": "audit_result.json",
+        "source_key": "boundary.area_discrepancy_pct",
+        "statement": "reported-vs-computed area discrepancy = -0.1%",
+        "supports": "context",
+        "type": "area",
+        "value": -0.11696423571091463
+      }
+    ],
+    "evidence_summary": null,
+    "headline": "Field inspection required: no complete post-planting seasons.",
+    "reasons": [
+      "no complete post-planting seasons"
+    ],
+    "state": "needs_field_verification"
+  },
+  "warnings": [
+    "WARNING: code tree had uncommitted changes; result not reproducible from the commit."
+  ]
+}
