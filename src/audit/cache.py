@@ -349,3 +349,30 @@ def is_complete(cache_dir: str | Path) -> bool:
     except Exception:
         return False
     return isinstance(payload, dict)
+
+def write_text_atomic(path: str | Path, text: str, encoding: str = "utf-8") -> None:
+    """Write *text* to *path* atomically via a sibling temp file + rename.
+
+    Creates parent directories as needed.  On Windows ``os.replace`` is atomic
+    within the same volume; on POSIX it is always atomic.
+
+    Previously copy-pasted as ``_write_text_atomic`` in both
+    ``portfolio.py`` and ``demo_set.py``.
+    """
+    import tempfile
+
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(
+        dir=str(target.parent), prefix=".tmp_", suffix=target.suffix
+    )
+    os.close(fd)
+    try:
+        Path(tmp).write_text(text, encoding=encoding)
+        os.replace(tmp, target)
+    finally:
+        try:
+            if Path(tmp).exists():
+                Path(tmp).unlink()
+        except OSError:
+            pass

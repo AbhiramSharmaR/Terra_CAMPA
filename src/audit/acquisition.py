@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib
 import os
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -22,6 +21,7 @@ from .cache import (
 from .config import AuditConfig, acquisition_fingerprint, config_hash, load_config
 from .schemas import MANIFEST_SCHEMA_VERSION, PlotInput, SchemaError
 from .seasons import acquisition_window, warn_if_before_s2_reliable
+from .utils import utc_timestamp
 from .versioning import get_code_version
 
 SOURCE_ALIASES = {
@@ -80,7 +80,7 @@ def parse_sources(value: str | Iterable[str] | None) -> list[str]:
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return utc_timestamp()
 
 
 def _manifest_backup_path(manifest_path: Path) -> Path:

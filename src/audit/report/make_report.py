@@ -24,7 +24,7 @@ import json
 import os
 import sys
 import tempfile
-from datetime import date, datetime, timezone
+from datetime import date
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -42,7 +42,9 @@ from .figures import (
     render_trajectory_figure,
 )
 from ..cache import read_json
+from ..hashing import sha256_file
 from ..provenance import verify_bundle
+from ..utils import utc_timestamp
 
 PAGE_WIDTH, PAGE_HEIGHT = A4  # 595.27 x 841.89 points
 MARGIN = 28.0
@@ -70,15 +72,7 @@ _LEGAL_TERMS = ("legal determination", "court", "liable", "non-compliance",
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return utc_timestamp()
 
 
 def _write_bytes_atomic(path: Path, data: bytes) -> None:

@@ -19,55 +19,33 @@ import contextlib
 import io
 import json
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
-from .cache import read_json, write_json_atomic
+from .cache import read_json, write_json_atomic, write_text_atomic
 from .config import AuditConfig, load_config
 from .report import make_report
 from .report.figures import render_overview_figure
 from .report.verify_report import verify_report
 from .schemas import PlotInput
+from .utils import optional_relative_path, utc_timestamp
 
 PORTFOLIO_SCHEMA_VERSION = "1.0"
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace(
-        "+00:00", "Z"
-    )
+    return utc_timestamp()
 
 
 def _write_text_atomic(path: str | Path, text: str) -> None:
-    import os
-    import tempfile
-
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".tmp_", suffix=target.suffix)
-    os.close(fd)
-    try:
-        Path(tmp).write_text(text, encoding="utf-8")
-        os.replace(tmp, target)
-    finally:
-        if Path(tmp).exists():
-            try:
-                Path(tmp).unlink()
-            except OSError:
-                pass
+    write_text_atomic(path, text)
 
 
 def _relative(path: str | Path | None, root: Path) -> str | None:
-    if not path:
-        return None
-    try:
-        return Path(path).resolve().relative_to(root.resolve()).as_posix()
-    except (ValueError, OSError):
-        return Path(path).as_posix()
+    return optional_relative_path(path, root)
 
 
 def discover_plots(plots_dir: str | Path) -> list[Path]:

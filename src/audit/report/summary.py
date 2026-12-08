@@ -12,12 +12,12 @@ The summary is designed to be read by the UI; the one-page PDF renderer in
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
 from ..cache import read_json
 from ..schemas import VERDICT_STATES
+from ..utils import utc_timestamp
 
 SCHEMA_VERSION = "1.0"
 _RECENT_SEASONS = 3
@@ -58,7 +58,7 @@ _HASH_KEYS = (
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return utc_timestamp()
 
 
 def _number(value: Any) -> float | None:

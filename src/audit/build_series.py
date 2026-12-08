@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import shutil
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -75,6 +74,7 @@ from .timeseries import (
     write_s1_series,
     write_s2_series,
 )
+from .utils import relative_path, utc_timestamp
 from .versioning import get_code_version
 
 ANALYSIS_SCHEMA_VERSION = "1.0"
@@ -86,7 +86,7 @@ class AnalysisError(RuntimeError):
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return utc_timestamp()
 
 
 def planned_outputs(phase: int = 4) -> list[str]:
@@ -170,10 +170,7 @@ def _source_statuses(manifest: Mapping[str, Any]) -> dict[str, str]:
 
 
 def _relative(path: Path, base: Path) -> str:
-    try:
-        return str(path.relative_to(base)).replace("\\", "/")
-    except ValueError:
-        return str(path).replace("\\", "/")
+    return relative_path(path, base)
 
 
 def _hash_outputs(analysis_dir: Path) -> dict[str, str]:

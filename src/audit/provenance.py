@@ -30,11 +30,11 @@ import os
 import platform
 import sys
 import tempfile
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .hashing import canonical_json_bytes, sha256_file, sha256_hex
+from .utils import relative_path, utc_timestamp
 from .versioning import get_code_version
 
 PROVENANCE_SCHEMA_VERSION = "1.0"
@@ -61,7 +61,7 @@ _ANALYSIS_BUNDLE_FILES = (
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return utc_timestamp()
 
 
 def _environment_info() -> dict[str, Any]:
@@ -210,10 +210,7 @@ def _append_log(
 
 
 def _relative(path: Path, base: Path) -> str:
-    try:
-        return str(path.relative_to(base)).replace("\\", "/")
-    except ValueError:
-        return str(path).replace("\\", "/")
+    return relative_path(path, base)
 
 
 def create_bundle(
@@ -669,17 +666,8 @@ def _write_json_atomic(path: Path, obj: Any) -> None:
 
 
 def _write_text_atomic(path: Path, text: str) -> None:
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".prov_", suffix=".md.tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        os.replace(tmp, path)
-    except Exception:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    from .cache import write_text_atomic as _wta
+    _wta(path, text)
 
 
 __all__ = [

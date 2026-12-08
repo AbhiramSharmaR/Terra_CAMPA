@@ -15,11 +15,12 @@ import math
 import re
 import uuid
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from .hashing import HASH_SPEC
+from .utils import utc_timestamp
 
 VERDICT_STATES = ("on_track", "needs_field_verification", "likely_non_compliant")
 PHASE_MODES = ("greening_trajectory", "canopy_closure")
@@ -570,7 +571,7 @@ class GridSpec:
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return utc_timestamp()
 
 
 def new_audit_result_skeleton(
