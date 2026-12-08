@@ -1,0 +1,28 @@
+{
+  "schema_version": "1.0",
+  "site_id": "FIXTURE-SITE-1",
+  "cache_key": "fixturecache0001",
+  "status": "ready",
+  "prepared_utc": "2026-12-01T00:00:00Z",
+  "date_range": {
+    "start": "2020-01-01",
+    "end": "2025-04-30"
+  },
+  "scene_count": 48,
+  "valid_observation_count": 42,
+  "sources": [
+    {
+      "name": "sentinel-2",
+      "status": "ok",
+      "scene_count": 48
+    },
+    {
+      "name": "sentinel-1",
+      "status": "ok",
+      "scene_count": 31
+    }
+  ],
+  "notes": [
+    "Fixture cache manifest; no raster bytes are included in Phase 1."
+  ]
+}

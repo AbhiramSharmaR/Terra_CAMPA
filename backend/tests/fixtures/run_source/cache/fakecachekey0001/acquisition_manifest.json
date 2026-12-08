@@ -1,0 +1,20 @@
+{
+  "schema_version": "1.0",
+  "plot_id": "fake",
+  "cache_key": "fakecachekey0001deadbeefcafe1234567890abcdef1234567890abcdef1234567890abcd",
+  "created_utc": "2026-12-01T00:00:00Z",
+  "acquisition_fingerprint": "0",
+  "boundary_sha256": "0",
+  "window": {
+    "start": "2020-01-01",
+    "end": "2023-04-30"
+  },
+  "grid": {
+    "epsg": 32643,
+    "transform": [10.0, 0.0, 0.0, 0.0, -10.0, 0.0],
+    "width": 2,
+    "height": 2,
+    "resolution_m": 10.0
+  },
+  "sources": {}
+}

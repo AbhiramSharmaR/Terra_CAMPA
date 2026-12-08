@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0",
+  "plot_id": "fake",
+  "name": "Fake run-source plot",
+  "boundary": {
+    "path": "backend/tests/fixtures/run_source/boundary.geojson"
+  },
+  "plantation_start_date": "2020-07-01",
+  "audit_end_date": "2023-04-30",
+  "reported_area_ha": 1.2,
+  "synthetic": true,
+  "source_note": "Tiny synthetic square used by Phase 2 runner tests.",
+  "expected_verdict": null,
+  "metadata": {
+    "purpose": "phase 2 runner tests"
+  }
+}

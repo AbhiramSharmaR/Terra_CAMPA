@@ -1,0 +1,7 @@
+site_id: FIXTURE-SITE-1
+plot_id: fixture-site-1
+analysis:
+  baseline_years: 2
+  seasonal_window:
+    start: 01-01
+    end: 04-30

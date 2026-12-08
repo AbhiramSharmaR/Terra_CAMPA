@@ -1,0 +1,67 @@
+# GeoCAM developer entry points.
+#
+# The protected audit pipeline is never invoked directly from this file; these
+# targets only run the new backend, the new frontend, the read-only guard and
+# (through the API) the pipeline as a subprocess via GEOCAM_PIPELINE_PYTHON.
+#
+# A cross-platform equivalent is available without GNU make:
+#   python scripts/geocam/tasks.py <setup|api|api-fixtures|dev|web|types|test|guard>
+
+ifeq ($(OS),Windows_NT)
+PY_BOOTSTRAP ?= python
+PY_BACKEND ?= backend/.venv/Scripts/python.exe
+else
+PY_BOOTSTRAP ?= python3
+PY_BACKEND ?= backend/.venv/bin/python
+endif
+
+.PHONY: setup api api-fixtures dev dev-fixtures web types test test-slow reindex guard
+
+## Create the isolated backend environment and install frontend packages.
+setup:
+	$(PY_BOOTSTRAP) -m venv backend/.venv
+	$(PY_BACKEND) -m pip install --upgrade pip
+	$(PY_BACKEND) -m pip install -r backend/requirements.txt
+	cd frontend && npm install
+
+## Serve the API on http://127.0.0.1:8000 (repository data/campa_sites).
+api:
+	$(PY_BACKEND) backend/scripts/run_api.py --host 127.0.0.1 --port 8000 --reload
+
+## Serve the API with the development fixture registry and the fixture banner.
+api-fixtures:
+	$(PY_BACKEND) backend/scripts/run_api.py --host 127.0.0.1 --port 8000 --fixtures
+
+## Start the real-data API and the Vite dev server together.
+dev:
+	$(PY_BACKEND) scripts/geocam/tasks.py dev
+
+## Start the fixture API and the Vite dev server together.
+dev-fixtures:
+	$(PY_BACKEND) scripts/geocam/tasks.py dev --fixtures
+
+## Vite development server on http://localhost:5173.
+web:
+	cd frontend && npm run dev
+
+## Regenerate frontend/openapi.json and the typed API client schema.
+types:
+	$(PY_BACKEND) backend/scripts/export_openapi.py
+	cd frontend && npm run types
+
+## Run the fast backend and frontend test suites.
+test:
+	$(PY_BACKEND) -m pytest backend/tests -q -m "not slow"
+	cd frontend && npm run test
+
+## Run the slow integration test that executes the real pipeline.
+test-slow:
+	$(PY_BACKEND) -m pytest backend/tests -q -m slow
+
+## Rebuild run-scoped artifact indexes for existing runs.
+reindex:
+	cd backend && $(PY_BACKEND) -m geocam_api.reindex
+
+## Fail if any protected pipeline file changed.
+guard:
+	$(PY_BACKEND) scripts/geocam/check_pipeline_untouched.py

@@ -1,0 +1,34 @@
+{
+  "schema_version": "1.0",
+  "site_id": "RUN-TEST",
+  "site_name": "Phase 2 runner test site",
+  "state": null,
+  "district": null,
+  "division": null,
+  "range": null,
+  "work_type": null,
+  "fca_project_id": null,
+  "activity_type": null,
+  "reported_work_year": null,
+  "registration_date": null,
+  "plantation_date": null,
+  "completion_date": null,
+  "reported_area_ha": null,
+  "reported_area_source_value": null,
+  "boundary_file": {
+    "path": "boundary/boundary.geojson",
+    "checksum": "sha256:07598a51ae61e73a8956f427c8eba10dcb6823e7b3ab571690b6f587e6a85674",
+    "original_filename": "boundary.geojson",
+    "format": "geojson"
+  },
+  "progress_status": null,
+  "supporting_documents": [],
+  "satellite_period": null,
+  "readiness_grade": null,
+  "readiness_explanation": null,
+  "limitations": [
+    "Test fixture only."
+  ],
+  "source_url": null,
+  "retrieved_date": null
+}

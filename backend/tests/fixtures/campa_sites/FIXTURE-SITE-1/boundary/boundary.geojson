@@ -1,0 +1,34 @@
+{
+  "type": "Feature",
+  "properties": {
+    "site_id": "FIXTURE-SITE-1",
+    "name": "Fixture CAMPA site boundary"
+  },
+  "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+      [
+        [
+          77.5984,
+          12.8484
+        ],
+        [
+          77.6016,
+          12.8484
+        ],
+        [
+          77.6016,
+          12.8516
+        ],
+        [
+          77.5984,
+          12.8516
+        ],
+        [
+          77.5984,
+          12.8484
+        ]
+      ]
+    ]
+  }
+}

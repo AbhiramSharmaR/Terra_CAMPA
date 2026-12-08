@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "site_id": "RUN-TEST",
+  "cache_key": "fakecachekey0001deadbeefcafe1234567890abcdef1234567890abcdef1234567890abcd",
+  "status": "ready",
+  "prepared_utc": "2026-12-01T00:00:00Z",
+  "date_range": {
+    "start": "2020-01-01",
+    "end": "2023-04-30"
+  },
+  "scene_count": 2,
+  "valid_observation_count": 2,
+  "sources": [
+    {
+      "name": "sentinel-2",
+      "status": "ok",
+      "scene_count": 2
+    }
+  ],
+  "notes": [
+    "Fixture cache manifest for Phase 2 runner tests."
+  ]
+}

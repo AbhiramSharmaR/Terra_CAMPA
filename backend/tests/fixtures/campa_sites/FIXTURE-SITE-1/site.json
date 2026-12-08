@@ -1,0 +1,48 @@
+{
+  "schema_version": "1.0",
+  "site_id": "FIXTURE-SITE-1",
+  "site_name": "Fixture CAMPA Site One",
+  "state": "Karnataka",
+  "district": "Bengaluru Urban",
+  "division": "Bengaluru",
+  "range": "North",
+  "work_type": "Compensatory Afforestation",
+  "fca_project_id": "FIXTURE-FCA-001",
+  "activity_type": "CA",
+  "reported_work_year": "2021-22",
+  "registration_date": "2021-05-10",
+  "plantation_date": "2021-07-15",
+  "completion_date": null,
+  "reported_area_ha": 12.3,
+  "reported_area_source_value": "12.30 ha (fixture source value)",
+  "boundary_file": {
+    "path": "boundary/boundary.geojson",
+    "checksum": "sha256:96903695771cfe0146291781e7c5308f4a29e39bc9754aee6da62814b91f47a0",
+    "original_filename": "FIXTURE-SITE-1.geojson",
+    "format": "geojson"
+  },
+  "progress_status": {
+    "status": "Implementation reported",
+    "date": "2022-03-31",
+    "source_url": null
+  },
+  "supporting_documents": [
+    {
+      "title": "Fixture progress note",
+      "url": null,
+      "retrieved_date": "2026-12-01",
+      "document_type": "fixture"
+    }
+  ],
+  "satellite_period": {
+    "start": "2020-01-01",
+    "end": "2025-04-30"
+  },
+  "readiness_grade": "A",
+  "readiness_explanation": "Fixture record used only for Phase 1 interface tests.",
+  "limitations": [
+    "This is fixture data, not an official CAMPA record."
+  ],
+  "source_url": "https://egreenwatch.nic.in/",
+  "retrieved_date": "2026-12-01"
+}

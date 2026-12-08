@@ -1,0 +1,20 @@
+{
+  "plot_id": "fake",
+  "source_format": "geojson",
+  "source_crs": "EPSG:4326",
+  "source_sha256": "0",
+  "n_input_features": 1,
+  "n_parts": 1,
+  "geometry_was_invalid": false,
+  "repairs_applied": [],
+  "utm_epsg": 32643,
+  "area_ha": 1.2,
+  "area_ha_utm": 1.2,
+  "perimeter_m": 450.0,
+  "centroid_lonlat": [76.0005, 12.0005],
+  "bbox_lonlat": [76.0, 12.0, 76.001, 12.001],
+  "small_plot_flag": false,
+  "reported_area_ha": 1.2,
+  "boundary_sha256": "0",
+  "warnings": []
+}

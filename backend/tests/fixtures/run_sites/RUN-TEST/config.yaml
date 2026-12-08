@@ -1,0 +1,31 @@
+site_id: RUN-TEST
+plot_id: fake
+pipeline:
+  source_dir: ../../run_source
+  plot_id: fake
+  expected_cache_key: fakecachekey0001deadbeefcafe1234567890abcdef1234567890abcdef1234567890abcd
+  steps:
+    - stage: inspect_cache
+      command: ["backend/tests/fake_step.py", "inspect_cache", "{workspace}"]
+      markers: ["Grid consistency: all cached rasters share the manifest grid."]
+      outputs: []
+      warning_markers: []
+      blueprint_stages: ["Verify cached source coverage"]
+    - stage: build_series
+      command: ["backend/tests/fake_step.py", "build_series", "{workspace}"]
+      markers: ["Analysis complete:"]
+      outputs: [analysis]
+      warning_markers: [CHART_FAILED]
+      blueprint_stages: ["Build seasonal series"]
+    - stage: run_audit
+      command: ["backend/tests/fake_step.py", "run_audit", "{workspace}"]
+      markers: ["Verdict:", "Bundle:"]
+      outputs: [verdict, bundle]
+      warning_markers: [CHART_FAILED]
+      blueprint_stages: ["Evaluate evidence gates"]
+    - stage: verify_bundle
+      command: ["backend/tests/fake_step.py", "verify_bundle", "{workspace}/bundles/{bundle_id}"]
+      markers: ["PASS:"]
+      outputs: []
+      warning_markers: []
+      blueprint_stages: ["Verify bundle"]
