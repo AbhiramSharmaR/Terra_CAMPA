@@ -2,13 +2,16 @@
 
 The guard is deliberately read-only and uses only the Python standard
 library.  It compares the current working tree with
-``docs/phases/PROTECTED_BASELINE.json`` and fails (non-zero exit) when:
+``docs/phases/PROTECTED_BASELINE.json`` and passes when ALL of these hold
+(Phase 4 ancestry rule):
 
-* a tracked pipeline file is missing,
-* a tracked pipeline file's SHA-256 changed,
-* git HEAD changed,
-* a tracked file is modified/deleted/staged, or
-* an untracked file appears outside the Phase 1 allowed locations.
+* the baseline git HEAD is an ancestor of (or equal to) the current HEAD;
+* every path committed between the baseline and HEAD is under an allowed
+  prefix (so Phase 1-3 additions are accepted);
+* every protected file still matches its baseline SHA-256;
+* no working-tree change touches a protected file.
+
+It fails, listing each offending file, otherwise.
 
 New files are allowed only under these prefixes, plus ``Makefile.geocam``:
 
@@ -17,6 +20,8 @@ New files are allowed only under these prefixes, plus ``Makefile.geocam``:
     scripts/geocam/
     docs/phases/
     data/campa_sites/
+    geocam_cache/
+    runs/
 
 Usage:
     python scripts/geocam/check_pipeline_untouched.py
@@ -112,6 +117,29 @@ def _parse_porcelain_z(repo_root: Path) -> list[tuple[str, str, str | None]]:
     return entries
 
 
+def _git_ok(repo_root: Path, *args: str) -> tuple[int, str]:
+    """Run git and return ``(returncode, output)`` without raising."""
+
+    completed = subprocess.run(
+        ["git", *args],
+        cwd=str(repo_root),
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    output = (completed.stdout or completed.stderr or "").strip()
+    return completed.returncode, output
+
+
+def _is_ancestor(repo_root: Path, ancestor: str, descendant: str) -> bool:
+    """True when ``ancestor`` is an ancestor of (or equal to) ``descendant``."""
+
+    code, _ = _git_ok(repo_root, "merge-base", "--is-ancestor", ancestor, descendant)
+    return code == 0
+
+
 def check(repo_root: Path, baseline_path: Path) -> list[str]:
     problems: list[str] = []
     if not baseline_path.is_file():
@@ -124,16 +152,36 @@ def check(repo_root: Path, baseline_path: Path) -> list[str]:
     expected_files = baseline.get("tracked_files")
     if not isinstance(expected_files, dict) or not expected_files:
         return ["baseline has no tracked_files mapping"]
+    protected = {_normalise(relative) for relative in expected_files}
 
     try:
         head = _run_git(repo_root, "rev-parse", "HEAD").strip()
     except Exception as exc:
         return ["could not read git HEAD: %s" % exc]
-    if baseline.get("git_head") and head != baseline["git_head"]:
-        problems.append(
-            "git HEAD changed: expected %s, found %s"
-            % (baseline["git_head"], head)
-        )
+
+    baseline_head = baseline.get("git_head")
+    if baseline_head:
+        # Phase 4: the baseline commit must be an ancestor of HEAD.  Commits
+        # between them may only add/change files under allowed prefixes.
+        if not _is_ancestor(repo_root, baseline_head, head):
+            problems.append(
+                "git HEAD %s is not a descendant of the baseline commit %s"
+                % (head, baseline_head)
+            )
+        else:
+            code, output = _git_ok(
+                repo_root, "diff", "--name-only", "%s..%s" % (baseline_head, head)
+            )
+            if code != 0:
+                problems.append("could not diff baseline..HEAD: %s" % output)
+            else:
+                for changed in output.splitlines():
+                    normalised = _normalise(changed)
+                    if normalised and not _allowed(normalised):
+                        problems.append(
+                            "committed change outside allowed locations: %s"
+                            % normalised
+                        )
 
     for relative, expected in sorted(expected_files.items()):
         path = repo_root / relative
@@ -158,12 +206,19 @@ def check(repo_root: Path, baseline_path: Path) -> list[str]:
             if not _allowed(normalised):
                 problems.append("untracked file outside allowed locations: %s" % normalised)
             continue
-        # Any non-untracked status means a tracked file was changed, staged,
-        # deleted or renamed.  Those are never allowed in Phase 1.
-        detail = normalised
-        if original:
-            detail += " (from %s)" % _normalise(original)
-        problems.append("tracked working-tree change: %s [%s]" % (detail, status))
+        # A working-tree change is allowed only under the GeoCAM prefixes; a
+        # change to a protected pipeline file is always a failure.
+        if normalised in protected or original and _normalise(original) in protected:
+            detail = normalised
+            if original:
+                detail += " (from %s)" % _normalise(original)
+            problems.append("protected working-tree change: %s [%s]" % (detail, status))
+            continue
+        if not _allowed(normalised):
+            problems.append(
+                "tracked working-tree change outside allowed locations: %s [%s]"
+                % (normalised, status)
+            )
 
     return problems
 

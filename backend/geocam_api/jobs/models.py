@@ -91,11 +91,31 @@ class Job(StrictModel):
         return value
 
 
+class EnvironmentCapture(StrictModel):
+    """Reproducibility snapshot recorded with every run (Phase 4, A3)."""
+
+    captured_utc: datetime
+    api_version: str
+    pipeline_python: str | None = None
+    pipeline_python_version: str | None = None
+    #: SHA-256 of ``pip freeze`` / ``conda list --export`` in the pipeline env.
+    env_fingerprint: str | None = None
+    env_fingerprint_source: str | None = None
+    repo_head: str | None = None
+    protected_clean: bool | None = None
+    config_sha256: str | None = None
+    cache_key: str | None = None
+
+
 class RunRequest(StrictModel):
     """Client request that created a run."""
 
     site_id: str = Field(min_length=1)
     config: dict[str, Any] | None = None
+    environment: EnvironmentCapture | None = None
+    #: "live" executes the pipeline; "replay" serves a source run read-only.
+    mode: Literal["live", "replay"] = "live"
+    replay_of: str | None = None
 
 
 class Run(StrictModel):
@@ -152,6 +172,8 @@ class RunSummary(StrictModel):
     bundle_id: str | None = None
     verdict: str | None = None
     is_fixture: bool = False
+    is_replay: bool = False
+    replay_of: str | None = None
 
 
 class VerdictInfo(StrictModel):
@@ -175,6 +197,8 @@ class RunDetailResponse(StrictModel):
     bundle_id: str | None = None
     bundle_verified: bool | None = None
     workspace: str
+    is_replay: bool = False
+    replay_of: str | None = None
 
 
 def utc_now() -> datetime:

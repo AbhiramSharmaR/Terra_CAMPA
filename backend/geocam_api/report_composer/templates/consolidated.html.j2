@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>GeoCAM Consolidated Assessment</title>
+<style>
+  :root { --forest:#1F3D2B; --sage:#DDE3D4; --sage-line:#A9B59B; --warm:#F6F3EC; --ink:#16261C; --muted:#6B6B66; }
+  body { font-family: Georgia, "Times New Roman", serif; color: var(--ink); background: var(--warm); margin: 0; font-size: 11pt; }
+  h1, h2, h3 { font-family: Helvetica, Arial, sans-serif; color: var(--forest); }
+  h2 { font-size: 15pt; border-bottom: 2px solid var(--sage-line); padding-bottom: 4pt; }
+  .page { padding: 6mm 0 8mm; page-break-after: always; }
+  .page:last-child { page-break-after: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 9pt; margin: 6pt 0; }
+  th, td { text-align: left; padding: 4pt 5pt; border-bottom: 1px solid var(--sage-line); vertical-align: top; }
+  th { color: var(--forest); font-size: 8.5pt; }
+  .locators { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8pt; margin-top: 8pt; }
+  .locator { border: 1px solid var(--sage-line); }
+  .locator img { width: 100%; display: block; }
+  .locator figcaption { font-size: 8pt; color: var(--muted); padding: 3pt 5pt; }
+  .notice { border-left: 4px solid var(--amber,#b7791f); background:#fbf3e3; padding:6pt 9pt; margin:8pt 0; font-size:10pt; }
+  .muted { color: var(--muted); }
+  .small { font-size: 9.5pt; }
+</style>
+</head>
+<body>
+
+<section class="page">
+  <h1>GeoCAM Consolidated Assessment</h1>
+  <p class="muted small">Generated {{ report_date }} · {{ rows | length }} site(s).</p>
+  {% if periods_differ %}
+  <p class="notice"><strong>Note:</strong> the selected sites use different satellite periods or phase modes. Their results are not directly comparable and are not ranked.</p>
+  {% endif %}
+  <h2>Comparison</h2>
+  <table>
+    <thead>
+      <tr><th>Site</th><th>Activity year</th><th>Reported area (ha)</th><th>Satellite period</th><th>Sufficiency</th><th>Mapped state</th><th>Field verification</th></tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td><strong>{{ row.site_name }}</strong><br /><span class="muted small">{{ row.site_id }}</span></td>
+        <td>{{ row.activity_year if row.activity_year is not none else "Not available" }}</td>
+        <td>{{ row.reported_area_ha if row.reported_area_ha is not none else "Not available" }}</td>
+        <td>{{ row.satellite_period }}</td>
+        <td>{{ row.sufficiency }}</td>
+        <td>{{ row.state }}</td>
+        <td>{% if row.notice_label %}{{ row.notice_label }}{% else %}—{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="page">
+  <h2>Locator maps</h2>
+  <div class="locators">
+    {% for row in rows %}
+    <figure class="locator">
+      {% if row.locator %}<img src="{{ row.locator }}" alt="Locator map for {{ row.site_id }}" />{% endif %}
+      <figcaption>{{ row.site_id }} · latest true-colour composite</figcaption>
+    </figure>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="page">
+  <h2>Cross-site limitations</h2>
+  <ul class="small">
+    <li>Each site is analysed independently; bundle and run ids are specific to each site.</li>
+    <li>NDVI is an indicator of vegetation condition, not a sapling count or survival measure.</li>
+    <li>Change polygons are areas for review, not confirmed outcomes.</li>
+    {% if periods_differ %}<li>Periods or methods differ between sites, so cross-site comparison is indicative only.</li>{% endif %}
+    {% for row in rows %}
+    <li><strong>{{ row.site_id }}:</strong> {{ row.justification }}</li>
+    {% endfor %}
+  </ul>
+  <p class="small muted">{{ caveat }}</p>
+</section>
+
+</body>
+</html>

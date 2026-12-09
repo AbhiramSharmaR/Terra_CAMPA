@@ -3,6 +3,7 @@ import type { SiteDetail } from '@/api/types'
 import type { VerdictPayload } from '@/api/workspace'
 import {
   ASSESSMENT_STATE_COPY,
+  fieldVerificationForPayload,
   sanitiseGateReason,
   type VerdictMapping,
 } from '@/copy/verdictMapping'
@@ -45,6 +46,7 @@ export function Assessment({ site, verdict, mapping, verdictArtifactId, runId }:
   const verdictLink = verdictArtifactId
     ? apiUrl(`/api/v1/runs/${runId}/artifacts/${verdictArtifactId}`)
     : null
+  const fieldNotice = fieldVerificationForPayload(verdict)
 
   return (
     <section className="panel assessment" aria-label="Assessment" data-testid="assessment">
@@ -74,6 +76,15 @@ export function Assessment({ site, verdict, mapping, verdictArtifactId, runId }:
           <p className="eyebrow">Satellite vegetation evidence</p>
           <p className="track__value">{satellite.label}</p>
           <p className="small">{satellite.sentence}</p>
+          {fieldNotice ? (
+            <p
+              className={`assessment__field assessment__field--${fieldNotice.kind}`}
+              data-testid="field-verification-line"
+            >
+              <strong>{fieldNotice.label}</strong>
+              {fieldNotice.detail ? ` — ${fieldNotice.detail}` : ''}
+            </p>
+          ) : null}
           <p className="muted xs">{mapping.justification}</p>
         </article>
       </div>

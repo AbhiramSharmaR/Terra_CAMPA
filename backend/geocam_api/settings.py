@@ -10,6 +10,8 @@ developer can set ``GEOCAM_PIPELINE_PYTHON`` once instead of in every terminal.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -231,3 +233,125 @@ def log_startup_summary(*, host: str = "127.0.0.1", port: int = 8000) -> dict[st
     sys.stderr.write("\n".join(lines) + "\n")
     sys.stderr.flush()
     return summary
+
+
+# ---------------------------------------------------------------------------
+# Per-run environment capture (Phase 4, A3)
+# ---------------------------------------------------------------------------
+
+#: ``{interpreter_path: (sha256_hex | None, source_label | None)}``.  The
+#: environment fingerprint is computed once per interpreter per API process.
+_ENV_FINGERPRINT_CACHE: dict[str, tuple[str | None, str | None]] = {}
+
+
+def _pipeline_env_fingerprint(python: str) -> tuple[str | None, str | None]:
+    """Hash ``pip freeze`` (falling back to ``conda list --export``)."""
+
+    candidates = [
+        ([python, "-m", "pip", "freeze"], "pip freeze"),
+        (["conda", "list", "--export"], "conda list --export"),
+    ]
+    for command, source in candidates:
+        try:
+            completed = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        stream = (completed.stdout or "").strip()
+        if completed.returncode == 0 and stream:
+            digest = hashlib.sha256(stream.encode("utf-8")).hexdigest()
+            return digest, source
+    return None, None
+
+
+def env_fingerprint(python: str | None = None) -> tuple[str | None, str | None]:
+    """Return ``(sha256, source)`` for the pipeline environment, cached."""
+
+    ensure_env_loaded()
+    info = pipeline_python_info(probe=False)
+    target = python or info.path
+    if not target:
+        return None, None
+    if target not in _ENV_FINGERPRINT_CACHE:
+        _ENV_FINGERPRINT_CACHE[target] = _pipeline_env_fingerprint(target)
+    return _ENV_FINGERPRINT_CACHE[target]
+
+
+def _git(args: list[str]) -> subprocess.CompletedProcess[str] | None:
+    try:
+        return subprocess.run(
+            ["git", *args],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def protected_paths() -> set[str]:
+    """Baseline protected paths, relative and forward-slashed."""
+
+    baseline = REPO_ROOT / "docs" / "phases" / "PROTECTED_BASELINE.json"
+    if not baseline.is_file():
+        return set()
+    try:
+        payload = json.loads(baseline.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    tracked = payload.get("tracked_files")
+    if not isinstance(tracked, dict):
+        return set()
+    return {str(path).replace("\\", "/") for path in tracked}
+
+
+def repo_state() -> tuple[str | None, bool | None]:
+    """Return ``(head, protected_clean)`` for the repository."""
+
+    head_result = _git(["rev-parse", "HEAD"])
+    head = (head_result.stdout or "").strip() if head_result and head_result.returncode == 0 else None
+    protected = protected_paths()
+    if not protected:
+        return head, None
+    status = _git(["status", "--porcelain=v1", "--untracked-files=no"])
+    if status is None or status.returncode != 0:
+        return head, None
+    for line in (status.stdout or "").splitlines():
+        candidate = line[3:].strip().replace("\\", "/")
+        if candidate in protected:
+            return head, False
+    return head, True
+
+
+def capture_environment(
+    *,
+    config_sha256: str | None,
+    cache_key: str | None,
+) -> dict[str, object]:
+    """Build the per-run environment capture stored in ``request.json``."""
+
+    from . import __version__
+
+    info = pipeline_python_info()
+    fingerprint, fingerprint_source = env_fingerprint(info.path)
+    head, protected_clean = repo_state()
+    return {
+        "api_version": __version__,
+        "pipeline_python": info.path,
+        "pipeline_python_version": info.version,
+        "env_fingerprint": fingerprint,
+        "env_fingerprint_source": fingerprint_source,
+        "repo_head": head,
+        "protected_clean": protected_clean,
+        "config_sha256": config_sha256,
+        "cache_key": cache_key,
+    }

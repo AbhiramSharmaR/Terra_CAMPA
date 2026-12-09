@@ -23,6 +23,9 @@ if __package__ in (None, ""):  # pragma: no cover - exercised by a subprocess te
     )
     raise SystemExit(2)
 
+import csv
+import hashlib
+import io
 import json
 import os
 from contextlib import asynccontextmanager
@@ -46,6 +49,7 @@ from .jobs.models import (
     Artifact,
     ArtifactListResponse,
     CancelResponse,
+    EnvironmentCapture,
     ErrorResponse,
     Job,
     JobResponse,
@@ -55,6 +59,7 @@ from .jobs.models import (
     RunListResponse,
     RunRequest,
     RunSummary,
+    StepResult,
     VerdictInfo,
     utc_now,
 )
@@ -78,6 +83,8 @@ from .previews.models import (
     ThumbnailMeta,
     TimeseriesResponse,
 )
+from . import reports as report_store
+from .report_composer import compose_assessment, compose_consolidated
 from .sites.registry import SiteRegistry
 
 
@@ -151,6 +158,96 @@ def health(request: Request) -> HealthResponse:
 @router.get("/campa/sites", response_model=list[SiteSummary], tags=["campa"])
 def list_sites(request: Request) -> list[SiteSummary]:
     return _registry(request).list()
+
+
+_NOT_AVAILABLE = "Not available in source record"
+
+_REGISTER_COLUMNS = [
+    "site_id",
+    "site_name",
+    "state",
+    "district",
+    "division",
+    "range",
+    "work_type",
+    "fca_project_id",
+    "activity_type",
+    "reported_work_year",
+    "plantation_date",
+    "reported_area_ha",
+    "reported_area_source_value",
+    "boundary_file",
+    "boundary_checksum",
+    "boundary_source_file",
+    "boundary_source_checksum",
+    "progress_status",
+    "progress_date",
+    "progress_source_url",
+    "supporting_documents",
+    "satellite_period_start",
+    "satellite_period_end",
+    "readiness_grade",
+    "readiness_explanation",
+    "limitations",
+]
+
+
+@router.get("/campa/sites/register.csv", tags=["campa"])
+def export_register(request: Request) -> Response:
+    """Blueprint 3.4 evidence register for all non-fixture sites."""
+
+    registry = _registry(request)
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(_REGISTER_COLUMNS)
+    for site_id in registry.site_ids():
+        bundle = registry.load(site_id)
+        if bundle is None or bundle.record is None or bundle.is_fixture:
+            continue
+        record = bundle.record
+        progress = record.progress_status
+        period = record.satellite_period
+        source_docs = "; ".join(
+            " ".join(part for part in (doc.title, doc.url) if part)
+            for doc in record.supporting_documents
+        )
+        writer.writerow(
+            [
+                record.site_id,
+                record.site_name,
+                record.state if record.state is not None else _NOT_AVAILABLE,
+                record.district if record.district is not None else _NOT_AVAILABLE,
+                record.division if record.division is not None else _NOT_AVAILABLE,
+                record.range if record.range is not None else _NOT_AVAILABLE,
+                record.work_type if record.work_type is not None else _NOT_AVAILABLE,
+                record.fca_project_id if record.fca_project_id is not None else _NOT_AVAILABLE,
+                record.activity_type if record.activity_type is not None else _NOT_AVAILABLE,
+                record.reported_work_year if record.reported_work_year is not None else _NOT_AVAILABLE,
+                record.plantation_date.isoformat() if record.plantation_date else _NOT_AVAILABLE,
+                record.reported_area_ha if record.reported_area_ha is not None else _NOT_AVAILABLE,
+                record.reported_area_source_value
+                if record.reported_area_source_value is not None
+                else _NOT_AVAILABLE,
+                record.boundary_file.path,
+                record.boundary_file.checksum,
+                record.original_boundary.path if record.original_boundary else _NOT_AVAILABLE,
+                record.original_boundary.checksum if record.original_boundary else _NOT_AVAILABLE,
+                progress.status if progress and progress.status else _NOT_AVAILABLE,
+                progress.date.isoformat() if progress and progress.date else _NOT_AVAILABLE,
+                progress.source_url if progress and progress.source_url else _NOT_AVAILABLE,
+                source_docs or _NOT_AVAILABLE,
+                period.start.isoformat() if period else _NOT_AVAILABLE,
+                period.end.isoformat() if period else _NOT_AVAILABLE,
+                bundle.readiness.grade if bundle.readiness else _NOT_AVAILABLE,
+                record.readiness_explanation if record.readiness_explanation is not None else _NOT_AVAILABLE,
+                "; ".join(record.limitations) or _NOT_AVAILABLE,
+            ]
+        )
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=geocam_evidence_register.csv"},
+    )
 
 
 @router.get("/campa/sites/{site_id}", response_model=SiteDetail, tags=["campa"])
@@ -252,6 +349,88 @@ def _conflict(message: str, reasons: list[str]) -> HTTPException:
     )
 
 
+def _content_run_id(run: Run) -> str:
+    """The run whose workspace/artifacts back this run (replay-aware)."""
+
+    if run.request.mode == "replay" and run.request.replay_of:
+        return run.request.replay_of
+    return run.run_id
+
+
+def _create_replay_run(site_id: str, body: dict[str, Any], request: Request) -> RunSummary:
+    """Create a read-only replay pointer to a completed, verified run."""
+
+    store = _store(request)
+    replay_of = body.get("replay_of")
+    if not isinstance(replay_of, str) or not replay_of:
+        raise HTTPException(status_code=422, detail="replay_of is required for replay mode")
+    source = store.get(replay_of)
+    if source is None:
+        raise HTTPException(status_code=404, detail="source run not found")
+    if source.site_id != site_id:
+        raise _conflict(
+            "replay cannot be created: the source run belongs to a different site",
+            [replay_of],
+        )
+    source_status = store.rollup_status(source.job)
+    if source_status != "completed":
+        raise _conflict(
+            "replay cannot be created: the source run is not completed",
+            ["source run status is %s" % source_status],
+        )
+    verified = any(
+        step.stage == "verify_bundle" and step.status == "completed"
+        for step in source.job.steps
+    )
+    if not verified:
+        raise _conflict(
+            "replay cannot be created: the source run is not verified",
+            ["source run has no completed verify_bundle step"],
+        )
+
+    run_id = generate_ulid()
+    now = utc_now()
+    job = Job(
+        run_id=run_id,
+        status="completed",
+        created_at=now,
+        updated_at=now,
+        started_at=now,
+        finished_at=now,
+        steps=[
+            StepResult(
+                stage="replay",
+                status="completed",
+                started_at=now,
+                finished_at=now,
+                outputs=["read-only replay of %s" % replay_of],
+                geocam_stage=True,
+            )
+        ],
+    )
+    run = Run(
+        run_id=run_id,
+        site_id=site_id,
+        request=RunRequest(site_id=site_id, mode="replay", replay_of=replay_of),
+        workspace=str((store.root / run_id / "workspace").resolve()),
+        job=job,
+    )
+    store.create(run)
+    site_dir = _site_dir(_registry(request), site_id)
+    return RunSummary(
+        run_id=run_id,
+        site_id=site_id,
+        status="completed",
+        created_at=now,
+        finished_at=now,
+        bundle_id=None,
+        verdict=None,
+        is_fixture=bool((site_dir / ".geocam_fixture").is_file()),
+        is_replay=True,
+        replay_of=replay_of,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Runs
 # ---------------------------------------------------------------------------
@@ -273,19 +452,25 @@ def create_run(
     registry = _registry(request)
     site_dir = _site_dir(registry, site_id)
 
-    info = settings.pipeline_python_info()
-    if not info.runs_enabled:
-        raise _conflict(
-            "run cannot be created: pipeline runs are disabled",
-            [str(info.disabled_reason)],
-        )
-
     body = payload or {}
+    mode = body.get("mode", "live")
+    if mode == "replay":
+        return _create_replay_run(site_id, body, request)
+    if mode != "live":
+        raise HTTPException(status_code=422, detail="mode must be 'live' or 'replay'")
+
     config_override = body.get("config")
     if config_override is not None and not isinstance(config_override, dict):
         raise HTTPException(
             status_code=422,
             detail=ErrorResponse(message="request body config must be an object").model_dump(),
+        )
+
+    info = settings.pipeline_python_info()
+    if not info.runs_enabled:
+        raise _conflict(
+            "run cannot be created: pipeline runs are disabled",
+            [str(info.disabled_reason)],
         )
 
     config_path = site_dir / "config.yaml"
@@ -326,6 +511,17 @@ def create_run(
             )
             raise _conflict("run cannot be created: cache verification failed", reasons)
 
+    # Phase 4 A3: capture the environment this run depends on.
+    config_sha256 = hashlib.sha256(config_path.read_bytes()).hexdigest()
+    cache_key = expected_cache_key or next(
+        (str(entry.get("cache_key")) for entry in manifest_entries if entry.get("cache_key")),
+        None,
+    )
+    capture = settings.capture_environment(
+        config_sha256=config_sha256, cache_key=cache_key
+    )
+    environment = EnvironmentCapture(captured_utc=utc_now(), **capture)
+
     run_id = generate_ulid()
     job = Job(
         run_id=run_id,
@@ -337,7 +533,7 @@ def create_run(
     run = Run(
         run_id=run_id,
         site_id=site_id,
-        request=RunRequest(site_id=site_id, config=config_override),
+        request=RunRequest(site_id=site_id, config=config_override, environment=environment),
         workspace=str((_store(request).root / run_id / "workspace").resolve()),
         job=job,
     )
@@ -429,9 +625,15 @@ def get_run(run_id: str, request: Request) -> RunDetailResponse:
     site_dir = _site_dir(_registry(request), run.site_id)
     bundle_id: str | None = None
     bundle_verified: bool | None = None
+    # A replay run derives its bundle/verification from the source run.
+    source_run = run
+    if run.request.mode == "replay" and run.request.replay_of:
+        maybe = _store(request).get(run.request.replay_of)
+        if maybe is not None:
+            source_run = maybe
     # Phase 4 reports must key on (run_id, bundle_id), never bundle_id alone;
     # see geocam_api.reports.bundle_dir for the enforced helper.
-    for step in run.job.steps:
+    for step in source_run.job.steps:
         if step.bundle_id and step.stage == "run_audit":
             bundle_id = step.bundle_id
         if step.stage == "verify_bundle":
@@ -446,6 +648,8 @@ def get_run(run_id: str, request: Request) -> RunDetailResponse:
         bundle_id=bundle_id,
         verdict=verdict.state if verdict else None,
         is_fixture=bool((site_dir / ".geocam_fixture").is_file()),
+        is_replay=run.request.mode == "replay",
+        replay_of=run.request.replay_of,
     )
     index = run.artifact_index
     return RunDetailResponse(
@@ -458,6 +662,8 @@ def get_run(run_id: str, request: Request) -> RunDetailResponse:
         bundle_id=bundle_id,
         bundle_verified=bundle_verified,
         workspace=run.workspace,
+        is_replay=run.request.mode == "replay",
+        replay_of=run.request.replay_of,
     )
 
 
@@ -602,7 +808,7 @@ def get_layers(run_id: str, request: Request) -> LayersResponse:
     run = _store(request).get(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    return build_layers(run_id, _store(request).run_dir(run_id))
+    return build_layers(run_id, _store(request).run_dir(_content_run_id(run)))
 
 
 @router.get("/runs/{run_id}/previews/{preview_id}.png", tags=["previews"])
@@ -612,7 +818,7 @@ def get_preview_png(run_id: str, preview_id: str, request: Request) -> Response:
         raise HTTPException(status_code=404, detail="run not found")
     if ".." in preview_id or "/" in preview_id or "\\" in preview_id:
         raise HTTPException(status_code=404, detail="preview not found")
-    path = _store(request).run_dir(run_id) / "previews" / ("%s.png" % preview_id)
+    path = _store(request).run_dir(_content_run_id(run)) / "previews" / ("%s.png" % preview_id)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="preview not found")
     return Response(content=path.read_bytes(), media_type="image/png")
@@ -623,6 +829,8 @@ def rebuild_previews(run_id: str, request: Request) -> dict[str, Any]:
     run = _store(request).get(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
+    if run.request.mode == "replay":
+        raise HTTPException(status_code=409, detail="replay runs are read-only")
     registry = _registry(request)
     source_dir = _site_source_dir(registry, run.site_id)
     if source_dir is None:
@@ -699,6 +907,307 @@ def sample_layer(
     return sample_artifact(
         run_id=run_id, workspace=run.workspace, artifact=artifact, lon=lon, lat=lat
     )
+
+
+# ---------------------------------------------------------------------------
+# Provenance (Phase 4)
+# ---------------------------------------------------------------------------
+
+
+def _read_json_file(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _provenance_payload(run: Run, request: Request) -> dict[str, Any]:
+    bundle_id = _run_bundle_id(run, request)
+    workspace = Path(run.workspace)
+    provenance = None
+    if bundle_id:
+        provenance = _read_json_file(workspace / "bundles" / bundle_id / "provenance.json")
+    environment = (
+        run.request.environment.model_dump(mode="json") if run.request.environment else None
+    )
+    index = run.artifact_index
+    site = _registry(request).load(run.site_id)
+    boundary_sha = site.record.boundary_file.checksum if site and site.record else None
+    reports = report_store.list_run_reports(
+        run.run_id, _store(request).run_dir(run.run_id), _store(request).root
+    )
+    chain: list[dict[str, Any]] = [
+        {
+            "id": "boundary",
+            "label": "Boundary file",
+            "hash": boundary_sha,
+            "covers": "the official boundary geometry used for this site",
+        },
+        {
+            "id": "source_cache",
+            "label": "Source cache",
+            "hash": (provenance or {}).get("cache_key"),
+            "covers": "the prepared satellite scenes and their manifests",
+        },
+        {
+            "id": "config",
+            "label": "Config",
+            "hash": (provenance or {}).get("config_hash"),
+            "covers": "the analysis configuration and thresholds",
+        },
+        {
+            "id": "analysis",
+            "label": "Analysis",
+            "hash": (provenance or {}).get("analysis_fingerprint"),
+            "covers": "the derived series, indices and change outputs",
+        },
+        {
+            "id": "bundle",
+            "label": "Bundle",
+            "hash": (provenance or {}).get("bundle_sha256"),
+            "covers": "the provenance bundle that ties the run together",
+        },
+    ]
+    for report in reports:
+        chain.append(
+            {
+                "id": "report:%s" % report.get("report_id"),
+                "label": report.get("label") or "Report",
+                "hash": report.get("sha256"),
+                "covers": "a generated report package for this run",
+                "report_id": report.get("report_id"),
+            }
+        )
+    return {
+        "run_id": run.run_id,
+        "bundle_id": bundle_id,
+        "available": provenance is not None,
+        "provenance": provenance,
+        "environment": environment,
+        "chain": chain,
+        "artifacts": [
+            {
+                "path": artifact.path,
+                "sha256": artifact.sha256,
+                "role": artifact.role,
+                "kind": artifact.kind,
+            }
+            for artifact in (index.artifacts if index else [])
+        ],
+        "inputs": [
+            {"path": artifact.path, "sha256": artifact.sha256}
+            for artifact in (index.inputs if index else [])
+        ],
+    }
+
+
+@router.get("/runs/{run_id}/provenance", tags=["provenance"])
+def get_provenance(run_id: str, request: Request) -> dict[str, Any]:
+    run = _store(request).get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    return _provenance_payload(run, request)
+
+
+@router.post("/runs/{run_id}/provenance/verify", tags=["provenance"])
+def verify_provenance(run_id: str, request: Request) -> dict[str, Any]:
+    run = _store(request).get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    bundle_id = _run_bundle_id(run, request)
+    workspace = run.workspace
+    results: list[dict[str, Any]] = []
+    bundle_result: dict[str, Any] | None = None
+    if bundle_id:
+        bundle_result = report_store.verify_bundle_live(workspace, bundle_id)
+        results.append({"node": "bundle", "bundle_id": bundle_id, **bundle_result})
+        report_dir = Path(workspace) / "reports" / bundle_id
+        if report_dir.is_dir() and (report_dir / "report.json").is_file():
+            verification = report_store.verify_pipeline_report(workspace, bundle_id)
+            results.append(
+                {
+                    "node": "report",
+                    "report_id": "pipeline-%s" % bundle_id,
+                    "status": verification["status"],
+                    "problems": verification["problems"],
+                    "verified_utc": verification["verified_utc"],
+                }
+            )
+    else:
+        results.append(
+            {
+                "node": "bundle",
+                "status": "unavailable",
+                "output": "this run produced no provenance bundle",
+                "verified_utc": utc_now().isoformat(),
+            }
+        )
+    return {
+        "run_id": run_id,
+        "bundle_id": bundle_id,
+        "results": results,
+        "verified_utc": utc_now().isoformat(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Reports (Phase 4)
+# ---------------------------------------------------------------------------
+
+
+def _site_bundle(request: Request, site_id: str):
+    bundle = _registry(request).load(site_id)
+    if bundle is None or bundle.record is None:
+        raise HTTPException(status_code=404, detail="CAMPA site not found")
+    return bundle
+
+
+def _run_bundle_id(run: Run, request: Request | None = None) -> str | None:
+    source = run
+    if run.request.mode == "replay" and run.request.replay_of and request is not None:
+        maybe = _store(request).get(run.request.replay_of)
+        if maybe is not None:
+            source = maybe
+    bundle_id: str | None = None
+    for step in source.job.steps:
+        if step.bundle_id and step.stage == "run_audit":
+            bundle_id = step.bundle_id
+    return bundle_id
+
+
+@router.post("/runs/{run_id}/reports/pipeline", tags=["reports"])
+def generate_pipeline_report(
+    run_id: str, request: Request, payload: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    run = _store(request).get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    if run.request.mode == "replay":
+        raise HTTPException(status_code=409, detail="replay runs are read-only")
+    bundle_id = (payload or {}).get("bundle_id") or _run_bundle_id(run, request)
+    if not bundle_id:
+        raise HTTPException(
+            status_code=409,
+            detail="this run produced no bundle; a pipeline report needs an explicit bundle id",
+        )
+    try:
+        return report_store.generate_pipeline_report(
+            run_id=run_id,
+            workspace=run.workspace,
+            run_dir=_store(request).run_dir(run_id),
+            bundle_id=str(bundle_id),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail="pipeline report failed: %s" % exc)
+
+
+@router.post("/runs/{run_id}/reports/assessment", tags=["reports"])
+def generate_assessment(run_id: str, request: Request) -> dict[str, Any]:
+    run = _store(request).get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    bundle = _site_bundle(request, run.site_id)
+    environment = (
+        run.request.environment.model_dump(mode="json") if run.request.environment else None
+    )
+    record = compose_assessment(
+        run_id=run_id,
+        site_id=run.site_id,
+        workspace=run.workspace,
+        run_dir=_store(request).run_dir(run_id),
+        bundle_id=_run_bundle_id(run, request),
+        site_record=bundle.record.model_dump(mode="json"),
+        boundary_summary=bundle.boundary.model_dump(mode="json") if bundle.boundary else None,
+        readiness=bundle.readiness.model_dump(mode="json") if bundle.readiness else None,
+        environment=environment,
+        artifact_index=run.artifact_index,
+    )
+    return report_store.register_report(
+        run_id=run_id, run_dir=_store(request).run_dir(run_id), record=record
+    )
+
+
+@router.get("/runs/{run_id}/reports", tags=["reports"])
+def list_reports(run_id: str, request: Request) -> dict[str, Any]:
+    run = _store(request).get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    records = report_store.list_run_reports(
+        run_id, _store(request).run_dir(run_id), _store(request).root
+    )
+    return {"run_id": run_id, "reports": records}
+
+
+@router.get("/runs/{run_id}/reports/{report_id}", tags=["reports"])
+def get_report(run_id: str, report_id: str, request: Request) -> Response:
+    run = _store(request).get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    record = report_store.find_run_report(
+        run_id, report_id, _store(request).run_dir(run_id), _store(request).root
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    path = report_store.resolve_record_path(
+        record, _store(request).run_dir(run_id), _store(request).root
+    )
+    if path is None:
+        raise HTTPException(status_code=404, detail="report file not found")
+    media = "application/pdf" if path.suffix.lower() == ".pdf" else "text/html"
+    return Response(
+        content=path.read_bytes(),
+        media_type=media,
+        headers={"Content-Disposition": 'inline; filename="%s"' % path.name},
+    )
+
+
+@router.get("/reports/consolidated", tags=["reports"])
+def list_consolidated(request: Request) -> dict[str, Any]:
+    return {"reports": report_store.load_consolidated(_store(request).root)}
+
+
+@router.post("/reports/consolidated", tags=["reports"])
+def create_consolidated(request: Request, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    body = payload or {}
+    run_ids = body.get("run_ids")
+    if not isinstance(run_ids, list) or not run_ids:
+        raise HTTPException(status_code=422, detail="run_ids must be a non-empty list")
+    entries: list[dict[str, Any]] = []
+    seen_sites: set[str] = set()
+    for run_id in run_ids:
+        if not isinstance(run_id, str):
+            raise HTTPException(status_code=422, detail="run_ids must be strings")
+        run = _store(request).get(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="run not found: %s" % run_id)
+        if _store(request).rollup_status(run.job) != "completed":
+            raise HTTPException(
+                status_code=409, detail="run is not completed: %s" % run_id
+            )
+        if run.site_id in seen_sites:
+            raise HTTPException(
+                status_code=422, detail="choose one run per site (duplicate %s)" % run.site_id
+            )
+        seen_sites.add(run.site_id)
+        bundle = _site_bundle(request, run.site_id)
+        entries.append(
+            {
+                "run_id": run_id,
+                "workspace": run.workspace,
+                "site_record": bundle.record.model_dump(mode="json"),
+                "readiness": bundle.readiness.model_dump(mode="json") if bundle.readiness else None,
+            }
+        )
+    try:
+        record = compose_consolidated(
+            runs=entries,
+            runs_root=_store(request).root,
+            run_dir_for=_store(request).run_dir,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail="consolidated report failed: %s" % exc)
+    report_store.upsert_consolidated(_store(request).root, record)
+    return record
 
 
 # ---------------------------------------------------------------------------

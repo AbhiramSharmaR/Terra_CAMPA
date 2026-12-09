@@ -589,6 +589,19 @@
   margin: var(--space-1) 0;
 }
 
+.assessment__field {
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--amber, #b7791f);
+  background: color-mix(in srgb, var(--amber, #b7791f) 10%, transparent);
+  font-size: 0.82rem;
+}
+
+.assessment__field--review {
+  border-left-color: var(--danger, #b23b2e);
+  background: color-mix(in srgb, var(--danger, #b23b2e) 10%, transparent);
+}
+
 .assessment__consistency {
   margin-top: var(--space-3);
   padding: var(--space-2) var(--space-3);

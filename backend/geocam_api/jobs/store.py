@@ -116,6 +116,18 @@ class RunStore:
         artifact_index = None
         if index_path.is_file():
             artifact_index = ArtifactIndex.model_validate(_read_json(index_path))
+        # Phase 4 D2: a replay run serves the source run's workspace and index
+        # read-only; nothing is copied.
+        if request.mode == "replay" and request.replay_of:
+            source_dir = self.run_dir(request.replay_of)
+            if (source_dir / "workspace").is_dir():
+                workspace = str(source_dir / "workspace")
+            source_index = self._index_path(request.replay_of)
+            if source_index.is_file():
+                try:
+                    artifact_index = ArtifactIndex.model_validate(_read_json(source_index))
+                except Exception:
+                    pass
         return Run(
             run_id=run_id,
             site_id=request.site_id,
@@ -152,6 +164,8 @@ class RunStore:
                     finished_at=run.job.finished_at,
                     bundle_id=bundle_id,
                     verdict=verdict,
+                    is_replay=run.request.mode == "replay",
+                    replay_of=run.request.replay_of,
                 )
             )
         return summaries

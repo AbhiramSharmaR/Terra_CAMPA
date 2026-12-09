@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>GeoCAM Monitoring Assessment — {{ site.site_id }}</title>
+<style>
+  :root {
+    --forest: #1F3D2B;
+    --sage: #DDE3D4;
+    --sage-line: #A9B59B;
+    --warm: #F6F3EC;
+    --ink: #16261C;
+    --muted: #6B6B66;
+    --amber: #b7791f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: "Source Serif 4", Georgia, "Times New Roman", serif;
+    color: var(--ink);
+    background: var(--warm);
+    margin: 0;
+    font-size: 11pt;
+    line-height: 1.45;
+  }
+  h1, h2, h3 { font-family: "IBM Plex Sans", Helvetica, Arial, sans-serif; color: var(--forest); }
+  h1 { font-size: 24pt; margin: 0 0 4pt; }
+  h2 { font-size: 15pt; margin: 0 0 8pt; border-bottom: 2px solid var(--sage-line); padding-bottom: 4pt; }
+  h3 { font-size: 11.5pt; margin: 10pt 0 4pt; }
+  .page { padding: 4mm 0 8mm; page-break-after: always; }
+  .page:last-child { page-break-after: auto; }
+  .cover { text-align: left; padding-top: 8mm; }
+  .cover .kicker { font-family: "IBM Plex Sans", Helvetica, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); font-size: 9pt; }
+  .cover .thumb { margin-top: 14mm; max-width: 100%; border: 1px solid var(--sage-line); }
+  .meta { font-family: "IBM Plex Sans", Helvetica, sans-serif; font-size: 9.5pt; color: var(--muted); }
+  .panel { background: var(--sage); border: 1px solid var(--sage-line); border-radius: 4pt; padding: 8pt 10pt; margin: 8pt 0; }
+  .notice { border-left: 4px solid var(--amber); background: #fbf3e3; padding: 6pt 9pt; margin: 8pt 0; font-size: 10pt; }
+  .notice--review { border-left-color: #b23b2e; background: #fbeceb; }
+  .state { font-family: "IBM Plex Sans", Helvetica, sans-serif; font-weight: 600; color: var(--forest); }
+  table { width: 100%; border-collapse: collapse; font-size: 9.5pt; margin: 6pt 0; }
+  th, td { text-align: left; padding: 4pt 6pt; border-bottom: 1px solid var(--sage-line); vertical-align: top; }
+  th { font-family: "IBM Plex Sans", Helvetica, sans-serif; color: var(--forest); font-size: 9pt; }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10pt; }
+  .figure { position: relative; margin: 6pt 0; border: 1px solid var(--sage-line); }
+  .figure img { width: 100%; display: block; }
+  .figure figcaption { font-family: "IBM Plex Sans", Helvetica, sans-serif; font-size: 8.5pt; color: var(--muted); padding: 4pt 6pt; }
+  .boundary-overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .boundary-overlay path { fill: rgba(183,121,31,.16); stroke: #b7791f; stroke-width: 2; }
+  .gate-fail { color: #b23b2e; font-weight: 600; }
+  .gate-pass { color: var(--forest); }
+  .muted { color: var(--muted); }
+  .small { font-size: 9.5pt; }
+  ul { margin: 4pt 0 4pt 16pt; padding: 0; }
+  .hash { font-family: "IBM Plex Mono", Consolas, monospace; font-size: 8pt; word-break: break-all; }
+  .findings li { margin-bottom: 3pt; }
+  .findings cite { color: var(--muted); font-style: normal; font-size: 8.5pt; }
+</style>
+</head>
+<body>
+
+<section class="page cover">
+  <p class="kicker">GeoSpectra · CAMPA monitoring</p>
+  <h1>GeoCAM Monitoring Assessment</h1>
+  <p class="meta">
+    <strong>{{ site.site_name }}</strong> · official ID {{ site.site_id }}<br />
+    Reporting period {{ period.start or "—" }} to {{ period.end or "—" }} ·
+    run {{ run_id }}{% if bundle_id %} · bundle {{ bundle_id }}{% endif %}<br />
+    Report date {{ report_date }}
+  </p>
+  {% if thumbnail.image %}
+  <figure class="figure">
+    <img class="thumb" src="{{ thumbnail.image }}" alt="Site thumbnail" />
+    <figcaption>{{ thumbnail.caption or "True-colour composite from the prepared cache." }}</figcaption>
+  </figure>
+  {% endif %}
+</section>
+
+<section class="page">
+  <h2>Executive summary</h2>
+  <p class="state">Mapped state: {{ executive.label }}</p>
+  <p class="small">{{ executive.justification }}</p>
+  {% if executive.notice_label %}
+  <p class="notice{% if executive.notice_kind == 'review' %} notice--review{% endif %}">
+    <strong>{{ executive.notice_label }}</strong>{% if executive.notice_detail %} — {{ executive.notice_detail }}{% endif %}
+  </p>
+  {% endif %}
+  <h3>Key findings</h3>
+  <ol class="findings">
+    {% for finding in executive.findings %}
+    <li>{{ finding.statement }} <cite>(source: {{ finding.source }})</cite></li>
+    {% endfor %}
+  </ol>
+  <p class="panel small">{{ caveat }}</p>
+</section>
+
+<section class="page">
+  <h2>Official site profile</h2>
+  <table>
+    <tbody>
+      {% for label, value in [
+        ("Site name", site.site_name), ("Official ID", site.site_id), ("State", site.state),
+        ("District", site.district), ("Division", site.division), ("Range", site.range),
+        ("Work type", site.work_type), ("Activity type", site.activity_type),
+        ("FCA project id", site.fca_project_id), ("Reported work year", site.reported_work_year),
+        ("Plantation date", site.plantation_date), ("Registration date", site.registration_date),
+        ("Reported area (ha)", site.reported_area_ha),
+        ("Reported area (source)", site.reported_area_source_value),
+        ("Progress status", (site.progress_status or {}).get('status') if site.progress_status else None),
+        ("Source URL", site.source_url), ("Retrieved date", site.retrieved_date),
+        ("Readiness grade", readiness.grade)
+      ] %}
+      <tr><th>{{ label }}</th><td>{{ value if value is not none and value != '' else "Not available in source record" }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="small muted">Administrative fields come from the portal record, not from satellite imagery.</p>
+</section>
+
+<section class="page">
+  <h2>Study area and boundary</h2>
+  {% if study.image %}
+  <figure class="figure">
+    <img src="{{ study.image }}" alt="Study area" />
+    {% if study.overlay %}{{ study.overlay | safe }}{% endif %}
+    <figcaption>True-colour composite with the site boundary. CRS {{ study.crs_projected or "—" }}.</figcaption>
+  </figure>
+  {% endif %}
+  <table>
+    <tbody>
+      <tr><th>Reported area</th><td>{{ study.reported_area_ha if study.reported_area_ha is not none else "Not available in source record" }} ha</td></tr>
+      <tr><th>Mapped (GIS) area</th><td>{{ "%.4f"|format(study.mapped_area_ha) if study.mapped_area_ha is not none else "Not available" }} ha</td></tr>
+      <tr><th>Discrepancy</th><td>{{ "%.1f"|format(study.discrepancy_pct) if study.discrepancy_pct is not none else "Not computed" }} %</td></tr>
+      <tr><th>Geometry valid</th><td>{{ study.geometry_valid if study.geometry_valid is not none else "Unknown" }}{% if study.validity_reason %} — {{ study.validity_reason }}{% endif %}</td></tr>
+      <tr><th>Boundary checksum</th><td class="hash">{{ study.checksum }}</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="page">
+  <h2>Data inventory</h2>
+  <table>
+    <tbody>
+      <tr><th>Input rasters indexed</th><td>{{ inventory.input_raster_count }}</td></tr>
+      <tr><th>Distinct acquisition dates</th><td>{{ inventory.date_count }}</td></tr>
+      <tr><th>Date range</th><td>{% if inventory.dates %}{{ inventory.dates[0] }} → {{ inventory.dates[-1] }}{% else %}Not available{% endif %}</td></tr>
+    </tbody>
+  </table>
+  <h3>External reference layers</h3>
+  <ul class="small">
+    {% for item in inventory.external %}<li>{{ item }}</li>{% endfor %}
+  </ul>
+  <p class="small muted">Valid-observation coverage is reported per scene in the run's series CSVs and as the n_obs band.</p>
+</section>
+
+<section class="page">
+  <h2>Methodology</h2>
+  <p class="small">Phase mode: {{ methodology.phase_mode or "not reported" }}.</p>
+  <h3>Evidence gates</h3>
+  <table>
+    <thead><tr><th>Gate</th><th>Result</th><th>Reason</th></tr></thead>
+    <tbody>
+      {% for gate in methodology.gates %}
+      <tr>
+        <td>{{ gate.check }}</td>
+        <td class="{% if gate.passed %}gate-pass{% else %}gate-fail{% endif %}">{{ "Passed" if gate.passed else "Failed" }}</td>
+        <td>{{ gate.reason }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <h3>Thresholds in use</h3>
+  <table>
+    <tbody>
+      {% for key, value in methodology.thresholds.items() %}
+      <tr><th>{{ key }}</th><td>{{ value }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <h3>Limitations reported by the run</h3>
+  <ul class="small">
+    {% for item in methodology.limitations %}<li>{{ item }}</li>{% endfor %}
+  </ul>
+</section>
+
+<section class="page">
+  <h2>Before / after imagery</h2>
+  <div class="two-col">
+    <figure class="figure">
+      {% if before_after.before_image %}<img src="{{ before_after.before_image }}" alt="Before" />{% endif %}
+      <figcaption>Before · {{ before_after.before_date or "date unknown" }}</figcaption>
+    </figure>
+    <figure class="figure">
+      {% if before_after.after_image %}<img src="{{ before_after.after_image }}" alt="After" />{% endif %}
+      <figcaption>After · {{ before_after.after_date or "date unknown" }}</figcaption>
+    </figure>
+  </div>
+  <p class="small muted">Matched per-site 2–98 % per-band stretch · {{ before_after.subtitle or "true-colour composite" }}.</p>
+</section>
+
+<section class="page">
+  <h2>Vegetation trajectory</h2>
+  {% if trajectory.chart %}
+  <figure class="figure">
+    <img src="{{ trajectory.chart }}" alt="NDVI trajectory" />
+    <figcaption>NDVI and rainfall by season, rendered from the run's series (missing periods are true gaps).</figcaption>
+  </figure>
+  {% endif %}
+  {% if trajectory.pipeline_chart %}
+  <figure class="figure">
+    <img src="{{ trajectory.pipeline_chart }}" alt="Pipeline trajectory chart" />
+    <figcaption>Pipeline's own trajectory chart for comparison · {{ trajectory.pipeline_caption }}</figcaption>
+  </figure>
+  {% endif %}
+</section>
+
+<section class="page">
+  <h2>Spatial evidence</h2>
+  {% if spatial.feature_count %}
+  {% if spatial.image %}
+  <figure class="figure"><img src="{{ spatial.image }}" alt="Change class" /><figcaption>{{ spatial.method or "configured change method" }}</figcaption></figure>
+  {% endif %}
+  <p class="small">{{ spatial.feature_count }} candidate polygon(s); {{ spatial.note }}.</p>
+  {% else %}
+  <p class="panel">No change was detected by the configured method. This does not establish that no change occurred.</p>
+  {% endif %}
+</section>
+
+<section class="page">
+  <h2>Monitoring assessment</h2>
+  <div class="two-col">
+    <div class="panel">
+      <h3>Administrative progress</h3>
+      <p>{{ (site.progress_status or {}).get('status') or "Not available in source record" }}</p>
+      <p class="small muted">From the site record, not from satellite imagery.</p>
+    </div>
+    <div class="panel">
+      <h3>Satellite vegetation evidence</h3>
+      <p class="state">{{ assessment.label }}</p>
+      <p class="small">{{ assessment.justification }}</p>
+      {% if assessment.notice_label %}
+      <p class="notice{% if assessment.notice_kind == 'review' %} notice--review{% endif %}">
+        <strong>{{ assessment.notice_label }}</strong>{% if assessment.notice_detail %} — {{ assessment.notice_detail }}{% endif %}
+      </p>
+      {% endif %}
+    </div>
+  </div>
+  <h3>Evidence gates</h3>
+  <table>
+    <thead><tr><th>Gate</th><th>Result</th><th>Reason</th></tr></thead>
+    <tbody>
+      {% for gate in assessment.gates %}
+      <tr>
+        <td>{{ gate.check }}</td>
+        <td class="{% if gate.passed %}gate-pass{% else %}gate-fail{% endif %}">{{ "Passed" if gate.passed else "Failed" }}</td>
+        <td>{{ gate.reason }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="small">Confidence: {% if assessment.confidence is not none %}{{ assessment.confidence_label }} ({{ assessment.confidence }}){% else %}not applicable for this result{% endif %}.</p>
+</section>
+
+<section class="page">
+  <h2>Limitations and recommendations</h2>
+  <p class="small">{{ caveat }}</p>
+  <h3>Not produced for this run</h3>
+  <table>
+    <thead><tr><th>Element</th><th>Reason</th></tr></thead>
+    <tbody>
+      {% for item in limitations.not_produced %}
+      <tr><td>{{ item.element }}</td><td>{{ item.reason }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="page">
+  <h2>Appendix — reproducibility</h2>
+  <table>
+    <tbody>
+      <tr><th>Run id</th><td class="hash">{{ run_id }}</td></tr>
+      <tr><th>Bundle id</th><td class="hash">{{ bundle_id or "—" }}</td></tr>
+      <tr><th>Bundle sha256</th><td class="hash">{{ appendix.provenance.bundle_sha256 or "—" }}</td></tr>
+      <tr><th>Boundary sha256</th><td class="hash">{{ appendix.provenance.boundary_sha256 or "—" }}</td></tr>
+      <tr><th>Result core sha256</th><td class="hash">{{ appendix.provenance.result_core_sha256 or "—" }}</td></tr>
+      <tr><th>Config hash</th><td class="hash">{{ appendix.provenance.config_hash or "—" }}</td></tr>
+      <tr><th>Cache key</th><td class="hash">{{ appendix.provenance.cache_key or "—" }}</td></tr>
+      <tr><th>Code commit</th><td class="hash">{{ appendix.provenance.code_commit or "—" }}{% if appendix.provenance.code_dirty %} (uncommitted){% endif %}</td></tr>
+    </tbody>
+  </table>
+  <h3>Environment capture</h3>
+  <table>
+    <tbody>
+      {% for key, value in appendix.environment.items() %}
+      <tr><th>{{ key }}</th><td class="hash">{{ value }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="small muted">{{ appendix.artifacts | length }} output artifact(s) and {{ appendix.inputs | length }} input raster(s) indexed for this run.</p>
+</section>
+
+</body>
+</html>

@@ -109,6 +109,13 @@ describe('assessment', () => {
     expect(screen.queryByText(/needs_field_verification/)).toBeNull()
     expect(screen.getByText(/Confidence not applicable/i)).toBeInTheDocument()
   })
+
+  it('shows the field-verification line under the mapped state', () => {
+    render(<Assessment site={undefined} verdict={VERDICT_FAILED} mapping={mapping} runId="r1" />)
+    expect(screen.getByTestId('field-verification-line')).toHaveTextContent(
+      'Field verification recommended by the pipeline',
+    )
+  })
 })
 
 describe('technical drawer', () => {

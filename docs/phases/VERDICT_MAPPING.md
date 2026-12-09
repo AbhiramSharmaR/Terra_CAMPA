@@ -1,9 +1,10 @@
-# GeoCAM — Verdict display mapping (PROPOSED — awaiting approval)
+# GeoCAM — Verdict display mapping (APPROVED — 2026-12-09)
 
-**Phase 3 · Part B3.** This is a proposal, not an accepted decision. The mapping
-is implemented in `frontend/src/copy/verdictMapping.ts`, marked
-`PROPOSED — awaiting approval`, so the UI is testable while the mapping is
-reviewed.
+**Phase 3 · Part B3; finalised in Phase 4 · Part A2.** Approved with two
+amendments (see §2a and §2b). The mapping is implemented in
+`frontend/src/copy/verdictMapping.ts` and pinned to the two real verdict JSONs
+(`frontend/src/test/fixtures/verdict-DEV-EXAMPLE.json`,
+`verdict-DEV-EXAMPLE-LONG.json`).
 
 Pipeline verdict codes must never appear as headline text. The blueprint's
 assessment language (section 4.3) has exactly four states:
@@ -115,6 +116,44 @@ Applied in order; the first match wins.
 
 ---
 
+## 2a. Amendment 1 — the field-verification line (approved)
+
+Whenever the pipeline code is `needs_field_verification`, the assessment shows
+a **separate line under the mapped state**:
+
+> **Field verification recommended by the pipeline** — ⟨sanitised reason⟩
+
+This line is **independent of the mapped state**. For example, DEV-EXAMPLE-LONG
+shows **No clear change detected** *and* the field-verification line. The
+direct-loss code (`likely_non_compliant`) also shows a line, with the stronger
+wording:
+
+> **Field review prioritised** — ⟨sanitised reason⟩
+
+A positive (`on_track`) result shows no such line. The reason is the pipeline's
+top-level `reasons` entry, sanitised by `sanitiseGateReason()`; when `reasons` is
+empty the failed-gate reasons are used.
+
+## 2b. Amendment 2 — structured matching (approved)
+
+Decisions use the verdict JSON's **structured fields** wherever they exist:
+
+| Structured signal | Rule |
+|-------------------|------|
+| `state == "on_track"` | **Positive evidence** |
+| `state == "likely_non_compliant"` | **Review required** |
+| any `G1_*` gate with `passed == false`, or `data_sufficiency.passed == false` | **Insufficient evidence** |
+| `P1_placebo_available`, `P1_no_rain_confounding` or `P1_min_post_seasons` failed | **Insufficient evidence** |
+| `N1a_encroach_area`, `N1a_persists_to_end`, `N1b_flagged_decline` or `N1c_loss_other_plus_decline` passed, or `P1_no_loss_above_threshold` failed | **Review required** |
+| `P1_latest_did`, `P1_ci_lower_positive`, `P1_above_placebo_q95` or `P1_recent_positive_share` failed | **No clear change detected** |
+
+Rules are applied in the order shown for `needs_field_verification`
+(sufficiency → decline → no-clear-change). Headline-text matching is used only
+when no structured field exists, and then only with the anchored templates in
+`verdictMapping.ts` (the verbatim G1/P1 reasons documented in §1). A structured
+but inconclusive verdict maps conservatively to **Insufficient evidence** and
+logs a warning.
+
 ## 3. Display rules
 
 - The mapped blueprint label + sentence are the headline. The raw pipeline
@@ -140,5 +179,7 @@ establish that no change occurred" rather than the word "proof".
 
 ## 5. Approval
 
-This document and `frontend/src/copy/verdictMapping.ts` are **PROPOSED —
-awaiting approval**. No final decision should be read from the implementation.
+**APPROVED — 2026-12-09**, including amendments 1 (field-verification line) and
+2 (structured matching). `frontend/src/copy/verdictMapping.ts` is the
+authoritative implementation; its tests import the two real verdict JSONs as
+fixtures so the DEV-EXAMPLE and DEV-EXAMPLE-LONG mappings cannot drift.

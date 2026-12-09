@@ -75,6 +75,8 @@ class SiteRecord(StrictModel):
     reported_area_ha: float | None = Field(default=None, gt=0)
     reported_area_source_value: str | None = None
     boundary_file: BoundaryFileRef
+    #: The original KML/KMZ/GeoJSON as downloaded from the source, unchanged.
+    original_boundary: BoundaryFileRef | None = None
     progress_status: ProgressStatus | None = None
     supporting_documents: list[SupportingDocument] = Field(default_factory=list)
     satellite_period: SatellitePeriod | None = None
