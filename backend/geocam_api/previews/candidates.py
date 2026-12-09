@@ -47,7 +47,7 @@ def build_candidates(run_id: str, workspace: str | Path) -> CandidatesResponse:
     if not features:
         note = (
             "No candidate areas met the configured persistence and area thresholds. "
-            "This is not proof that no change occurred."
+            "This does not establish that no change occurred."
         )
     return CandidatesResponse(
         run_id=run_id,

@@ -83,6 +83,8 @@ from .previews.models import (
     ThumbnailMeta,
     TimeseriesResponse,
 )
+from . import fallback as fallback_store
+from . import preflight as preflight_mod
 from . import reports as report_store
 from .report_composer import compose_assessment, compose_consolidated
 from .sites.registry import SiteRegistry
@@ -355,6 +357,15 @@ def _content_run_id(run: Run) -> str:
     if run.request.mode == "replay" and run.request.replay_of:
         return run.request.replay_of
     return run.run_id
+
+
+def _reports_backing(run: Run, store: Any) -> tuple[str, Any]:
+    """The (run_id, run_dir) whose report registry backs this run."""
+
+    if run.request.mode == "replay" and run.request.replay_of:
+        source = run.request.replay_of
+        return source, store.run_dir(source)
+    return run.run_id, store.run_dir(run.run_id)
 
 
 def _create_replay_run(site_id: str, body: dict[str, Any], request: Request) -> RunSummary:
@@ -1106,6 +1117,8 @@ def generate_assessment(run_id: str, request: Request) -> dict[str, Any]:
     run = _store(request).get(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
+    if run.request.mode == "replay":
+        raise HTTPException(status_code=409, detail="replay runs are read-only")
     bundle = _site_bundle(request, run.site_id)
     environment = (
         run.request.environment.model_dump(mode="json") if run.request.environment else None
@@ -1132,10 +1145,13 @@ def list_reports(run_id: str, request: Request) -> dict[str, Any]:
     run = _store(request).get(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    records = report_store.list_run_reports(
-        run_id, _store(request).run_dir(run_id), _store(request).root
-    )
-    return {"run_id": run_id, "reports": records}
+    source_id, source_dir = _reports_backing(run, _store(request))
+    records = report_store.list_run_reports(source_id, source_dir, _store(request).root)
+    return {
+        "run_id": run_id,
+        "reports": records,
+        "replay_of": run.request.replay_of if run.request.mode == "replay" else None,
+    }
 
 
 @router.get("/runs/{run_id}/reports/{report_id}", tags=["reports"])
@@ -1143,14 +1159,11 @@ def get_report(run_id: str, report_id: str, request: Request) -> Response:
     run = _store(request).get(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    record = report_store.find_run_report(
-        run_id, report_id, _store(request).run_dir(run_id), _store(request).root
-    )
+    source_id, source_dir = _reports_backing(run, _store(request))
+    record = report_store.find_run_report(source_id, report_id, source_dir, _store(request).root)
     if record is None:
         raise HTTPException(status_code=404, detail="report not found")
-    path = report_store.resolve_record_path(
-        record, _store(request).run_dir(run_id), _store(request).root
-    )
+    path = report_store.resolve_record_path(record, source_dir, _store(request).root)
     if path is None:
         raise HTTPException(status_code=404, detail="report file not found")
     media = "application/pdf" if path.suffix.lower() == ".pdf" else "text/html"
@@ -1208,6 +1221,37 @@ def create_consolidated(request: Request, payload: dict[str, Any] | None = None)
         raise HTTPException(status_code=500, detail="consolidated report failed: %s" % exc)
     report_store.upsert_consolidated(_store(request).root, record)
     return record
+
+
+# ---------------------------------------------------------------------------
+# Preflight and fallback (Phase 4, F)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/preflight", tags=["system"])
+def preflight(request: Request) -> dict[str, Any]:
+    return preflight_mod.build_preflight(
+        _registry(request), _store(request), _cache_root(request)
+    )
+
+
+@router.get("/campa/sites/{site_id}/fallback", tags=["campa"])
+def get_fallback(site_id: str, request: Request) -> dict[str, Any]:
+    _site_dir(_registry(request), site_id)
+    entry = fallback_store.get(_store(request).root, site_id)
+    if entry is None:
+        return {"site_id": site_id, "available": False, "reason": "no fallback run has been designated"}
+    run = _store(request).get(str(entry.get("run_id")))
+    if run is None:
+        return {"site_id": site_id, "available": False, "reason": "the designated run no longer exists"}
+    return {
+        "site_id": site_id,
+        "available": True,
+        "run_id": entry.get("run_id"),
+        "bundle_id": entry.get("bundle_id"),
+        "designated_utc": entry.get("designated_utc"),
+        "reports": entry.get("reports") or [],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1279,6 +1323,29 @@ def create_app(
     @app.get("/health", response_model=HealthResponse, include_in_schema=False)
     def root_health(request: Request) -> HealthResponse:
         return _health_payload(request)
+
+    # Phase 4 F3: serve the built frontend from the same process for the demo.
+    dist = settings.FRONTEND_DIR / "dist"
+    if dist.is_dir() and (dist / "index.html").is_file():
+        from fastapi.responses import FileResponse
+        from fastapi.staticfiles import StaticFiles
+
+        assets = dist / "assets"
+        if assets.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(assets)), name="assets")
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        def spa(full_path: str) -> Response:
+            if full_path == "health" or full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="not found")
+            candidate = (dist / full_path).resolve()
+            try:
+                candidate.relative_to(dist.resolve())
+            except ValueError:
+                raise HTTPException(status_code=404, detail="not found")
+            if full_path and candidate.is_file():
+                return FileResponse(candidate)
+            return FileResponse(dist / "index.html")
 
     return app
 

@@ -1,19 +1,24 @@
 import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { PageTransition } from '@/components/common/PageTransition'
 import { StatePanel } from '@/components/common/StatePanel'
+import { ReplayBanner } from '@/components/run/ReplayBanner'
 import { RunTerminal } from '@/components/run/RunTerminal'
 import { StageRail } from '@/components/run/StageRail'
-import { LIVE_RUN, RUN_STATUS } from '@/copy'
+import { LIVE_RUN, REPLAY, RUN_STATUS } from '@/copy'
 import { isTerminalStatus, useCancelRun, useJob, useRun, useRunLog } from '@/hooks/useCampa'
+import { useFallback, useStartReplay } from '@/hooks/useManagement'
 import { formatDateTime } from '@/lib/format'
 
 export function LiveRun() {
   const { runId } = useParams<{ runId: string }>()
+  const navigate = useNavigate()
   const job = useJob(runId)
   const run = useRun(runId)
   const cancel = useCancelRun(runId)
+  const fallback = useFallback(run.data?.run.site_id)
+  const replay = useStartReplay(run.data?.run.site_id)
   const [stream, setStream] = useState<'stdout' | 'stderr'>('stdout')
 
   const status = job.data?.status
@@ -37,6 +42,25 @@ export function LiveRun() {
   return (
     <PageTransition>
       <div className="page page--wide">
+        <ReplayBanner replayOf={run.data?.is_replay ? run.data.run.replay_of : null} />
+        {status === 'failed' && fallback.data?.available && run.data?.run.site_id ? (
+          <p className="fallback-offer" data-testid="fallback-offer">
+            <button
+              type="button"
+              className="btn"
+              disabled={replay.isPending}
+              onClick={async () => {
+                const created = await replay.mutateAsync(fallback.data!.run_id as string)
+                navigate(`/sites/${run.data!.run.site_id}/runs/${created.run_id}`)
+              }}
+            >
+              {replay.isPending
+                ? REPLAY.preparing
+                : `${REPLAY.openFallback} ${fallback.data.run_id}`}
+            </button>
+            <span className="muted xs"> {REPLAY.line}; clearly labelled as a replay.</span>
+          </p>
+        ) : null}
         <header className="page__head">
           <div>
             <p className="eyebrow mono">{runId}</p>

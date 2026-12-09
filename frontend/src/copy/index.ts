@@ -1,4 +1,5 @@
 export * from './assessment'
 export * from './fields'
+export * from './phase4'
 export * from './ui'
 export * from './verdictMapping'

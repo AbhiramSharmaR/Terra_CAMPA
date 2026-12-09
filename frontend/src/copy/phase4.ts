@@ -1,0 +1,66 @@
+export const REPORTS = {
+  title: 'Reports',
+  lede: 'Generate and open the pipeline report and the GeoCAM Monitoring Assessment for a completed run, plus a consolidated multi-site summary.',
+  typeLabels: {
+    pipeline: 'Pipeline report',
+    assessment: 'GeoCAM Monitoring Assessment',
+    consolidated: 'Consolidated',
+  } as Record<string, string>,
+  generatePipeline: 'Generate pipeline report',
+  generateAssessment: 'Generate GeoCAM assessment',
+  generateConsolidated: 'Build consolidated report',
+  open: 'Open',
+  download: 'Download',
+  view: 'View in app',
+  copyHash: 'Copy hash',
+  copied: 'Copied',
+  empty: 'No reports have been generated for this run yet.',
+  verificationPass: 'Verified',
+  verificationFail: 'Verification did not pass',
+  notApplicable: 'Not applicable',
+  htmlOnly: 'HTML only (Chromium unavailable)',
+  builderTitle: 'Consolidated report builder',
+  builderNote: 'Pick one completed run per site. Sites are compared, never ranked.',
+  builderEmpty: 'Complete at least one run to build a consolidated report.',
+  compareWarning: 'If periods or methods differ, the report says so explicitly.',
+} as const
+
+export const PROVENANCE = {
+  title: 'Data & Provenance',
+  lede: 'Every run produces a hash chain from the boundary and source cache to the analysis, bundle and reports.',
+  chainTitle: 'Hash chain',
+  chainNote: 'Tamper-evident: any change to inputs or results changes these hashes.',
+  covers: 'Covers',
+  verifyNow: 'Verify now',
+  verifying: 'Verifying…',
+  verified: 'Verified',
+  failed: 'Did not verify',
+  idle: 'Not yet checked',
+  copy: 'Copy',
+  copied: 'Copied',
+  environmentTitle: 'Environment capture',
+  provenanceJsonTitle: 'Provenance JSON',
+  inputsTitle: 'Input raster inventory',
+  rasterTitle: 'Raster metadata',
+  documentsTitle: 'Source documents',
+  filterInputs: 'Filter inputs…',
+  bundleMissing: 'This run has no provenance bundle.',
+} as const
+
+export const PREFLIGHT = {
+  title: 'Preflight',
+  lede: 'A live checklist for the demonstration. Each item is a real check; the overall state is “Ready for demo” only when everything is green.',
+  ready: 'Ready for demo',
+  attention: 'Needs attention',
+  blocked: 'Blocked',
+  fix: 'Fix',
+  checked: 'Checked',
+} as const
+
+export const REPLAY = {
+  label: 'REPLAY',
+  line: 'not a fresh run',
+  sourcePrefix: 'source run',
+  openFallback: 'Open replay of verified run',
+  preparing: 'Preparing replay…',
+} as const

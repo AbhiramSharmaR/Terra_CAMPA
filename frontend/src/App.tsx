@@ -8,6 +8,9 @@ import { DevFx } from '@/pages/DevFx'
 import { DevStates } from '@/pages/DevStates'
 import { LiveRun } from '@/pages/LiveRun'
 import { Overview } from '@/pages/Overview'
+import { Preflight } from '@/pages/Preflight'
+import { Provenance } from '@/pages/Provenance'
+import { Reports } from '@/pages/Reports'
 import { RunAnalysis } from '@/pages/RunAnalysis'
 import { RunAnalysisIndex } from '@/pages/RunAnalysisIndex'
 import { RunDetail } from '@/pages/RunDetail'
@@ -57,10 +60,13 @@ export function App() {
         <Route path="sites/:siteId/runs/:runId" element={<WorkspaceRoute />} />
         <Route path="runs/:runId/detail" element={<RunDetail />} />
         <Route path="runs/:runId/live" element={<LiveRun />} />
+        <Route path="runs/:runId/provenance" element={<Provenance />} />
         <Route path="monitoring" element={<Unbuilt item={navItem('Site Monitoring')} />} />
         <Route path="run-analysis" element={<RunAnalysisIndex />} />
-        <Route path="reports" element={<Unbuilt item={navItem('Reports')} />} />
-        <Route path="data-provenance" element={<Unbuilt item={navItem('Data & Provenance')} />} />
+        <Route path="reports" element={<Reports />} />
+        <Route path="provenance" element={<Provenance />} />
+        <Route path="data-provenance" element={<Provenance />} />
+        <Route path="preflight" element={<Preflight />} />
       </Route>
       <Route path="*" element={<NotFoundScreen />} />
     </Routes>

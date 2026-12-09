@@ -28,7 +28,7 @@
   <h1>GeoCAM Consolidated Assessment</h1>
   <p class="muted small">Generated {{ report_date }} · {{ rows | length }} site(s).</p>
   {% if periods_differ %}
-  <p class="notice"><strong>Note:</strong> the selected sites use different satellite periods or phase modes. Their results are not directly comparable and are not ranked.</p>
+  <p class="notice"><strong>Note:</strong> the selected sites use different satellite periods or phase modes. Their results are not directly comparable.</p>
   {% endif %}
   <h2>Comparison</h2>
   <table>
@@ -69,7 +69,7 @@
     <li>Each site is analysed independently; bundle and run ids are specific to each site.</li>
     <li>NDVI is an indicator of vegetation condition, not a sapling count or survival measure.</li>
     <li>Change polygons are areas for review, not confirmed outcomes.</li>
-    {% if periods_differ %}<li>Periods or methods differ between sites, so cross-site comparison is indicative only.</li>{% endif %}
+    {% if periods_differ %}<li>Periods or methods differ between sites, so the cross-site comparison is indicative only.</li>{% endif %}
     {% for row in rows %}
     <li><strong>{{ row.site_id }}:</strong> {{ row.justification }}</li>
     {% endfor %}

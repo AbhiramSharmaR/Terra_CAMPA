@@ -35,14 +35,12 @@ export const NAV_ITEMS: NavItem[] = [
   {
     to: '/reports',
     label: 'Reports',
-    phase: 3,
-    description: 'Site PDFs and the consolidated comparison report.',
+    description: 'Pipeline reports, the GeoCAM Monitoring Assessment and the consolidated summary.',
   },
   {
-    to: '/data-provenance',
+    to: '/provenance',
     label: 'Data & Provenance',
-    phase: 3,
-    description: 'Run manifests, bundle verification and source provenance.',
+    description: 'Run manifests, the hash chain, bundle verification and source provenance.',
   },
 ]
 

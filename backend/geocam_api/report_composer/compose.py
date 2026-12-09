@@ -24,7 +24,7 @@ from ..previews import (
     build_timeseries,
     find_chart_path,
 )
-from ..verdict_mapping import field_notice, map_verdict
+from ..verdict_mapping import field_notice, map_verdict, state_label
 from .figures import trajectory_chart
 from .render import html_to_pdf
 
@@ -352,7 +352,7 @@ def build_context(
             "caption": (thumbnail or {}).get("subtitle"),
         },
         "executive": {
-            "label": mapping.state,
+            "label": state_label(mapping.state),
             "justification": mapping.justification,
             "notice_label": notice.label if notice else None,
             "notice_detail": notice.detail if notice else None,
@@ -415,7 +415,7 @@ def build_context(
             "summary": changes_summary,
         },
         "assessment": {
-            "label": mapping.state,
+            "label": state_label(mapping.state),
             "justification": mapping.justification,
             "notice_label": notice.label if notice else None,
             "notice_detail": notice.detail if notice else None,

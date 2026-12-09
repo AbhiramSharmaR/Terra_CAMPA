@@ -18,6 +18,9 @@ import { SpatialEvidence } from '@/components/workspace/SpatialEvidence'
 import { TechnicalDrawer } from '@/components/workspace/TechnicalDrawer'
 import { TrajectoryPanel } from '@/components/workspace/TrajectoryPanel'
 import { WorkspaceMap } from '@/components/workspace/WorkspaceMap'
+import { ScanWipe } from '@/components/workspace/ScanWipe'
+import { ReplayBanner } from '@/components/run/ReplayBanner'
+import { useGenerateAssessmentReport } from '@/hooks/useManagement'
 import '@/components/workspace/workspace.css'
 
 type Inspector =
@@ -51,6 +54,7 @@ export function Workspace() {
   const candidates = useCandidates(runId)
   const charts = useCharts(runId)
   const verdictResponse = useVerdict(runId)
+  const report = useGenerateAssessmentReport(runId)
 
   const [activeId, setActiveId] = useState<string | null>(null)
   const [activeKind, setActiveKind] = useState('true_colour')
@@ -155,6 +159,7 @@ export function Workspace() {
 
   return (
     <div className="workspace" data-testid="workspace">
+      <ReplayBanner replayOf={run.data.is_replay ? run.data.replay_of : null} />
       <header className="workspace__header">
         <div className="workspace__identity">
           <p className="eyebrow">
@@ -167,6 +172,24 @@ export function Workspace() {
           </p>
         </div>
         <div className="workspace__header-side">
+          <Link to={`/runs/${runSummary.run_id}/provenance`} className="btn btn--ghost btn--small">
+            View provenance
+          </Link>
+          <button
+            type="button"
+            className="btn btn--small"
+            disabled={report.isPending}
+            onClick={() => report.mutate()}
+            data-testid="generate-report"
+          >
+            {report.isPending ? 'Generating…' : 'Generate report'}
+          </button>
+          {report.isSuccess ? (
+            <Link to="/reports" className="small">
+              Open reports
+            </Link>
+          ) : null}
+          {report.isError ? <span className="muted xs">{report.error.message}</span> : null}
           <span className={`assessment-badge assessment-badge--${mapping.state}`} data-testid="assessment-badge">
             {badge.label}
           </span>
@@ -212,23 +235,29 @@ export function Workspace() {
               <p>{layers.data.reason ?? 'This run has no map previews.'}</p>
             </StatePanel>
           ) : view === 'swipe' && before && after ? (
-            <BeforeAfterSwipe
-              boundary={site.data.boundary?.geometry}
-              before={before}
-              after={after}
-              reduceEffects={reduceEffects}
-            />
+            <div className="workspace__map-shell">
+              <ScanWipe active={effectsEnabled} />
+              <BeforeAfterSwipe
+                boundary={site.data.boundary?.geometry}
+                before={before}
+                after={after}
+                reduceEffects={reduceEffects}
+              />
+            </div>
           ) : (
-            <WorkspaceMap
-              boundary={site.data.boundary?.geometry}
-              candidates={candidates.data?.features ?? []}
-              activePreview={activePreview}
-              opacity={opacity}
-              reduceEffects={reduceEffects}
-              highlightCandidate={highlightCandidate}
-              onSample={(lon, lat) => void onSample(lon, lat)}
-              onCandidate={(properties) => setInspector({ kind: 'polygon', properties })}
-            />
+            <div className="workspace__map-shell">
+              <ScanWipe active={effectsEnabled} />
+              <WorkspaceMap
+                boundary={site.data.boundary?.geometry}
+                candidates={candidates.data?.features ?? []}
+                activePreview={activePreview}
+                opacity={opacity}
+                reduceEffects={reduceEffects}
+                highlightCandidate={highlightCandidate}
+                onSample={(lon, lat) => void onSample(lon, lat)}
+                onCandidate={(properties) => setInspector({ kind: 'polygon', properties })}
+              />
+            </div>
           )}
 
           {activePreview?.legend ? (

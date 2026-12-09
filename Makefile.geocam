@@ -15,7 +15,7 @@ PY_BOOTSTRAP ?= python3
 PY_BACKEND ?= backend/.venv/bin/python
 endif
 
-.PHONY: setup api api-fixtures dev dev-fixtures web types test test-slow reindex guard
+.PHONY: setup api api-fixtures dev dev-fixtures web types test test-slow reindex guard rehearse fallback demo
 
 ## Create the isolated backend environment and install frontend packages.
 setup:
@@ -65,3 +65,16 @@ reindex:
 ## Fail if any protected pipeline file changed.
 guard:
 	$(PY_BACKEND) scripts/geocam/check_pipeline_untouched.py
+
+## Offline end-to-end rehearsal into geocam_cache/rehearsal/latest.json.
+rehearse:
+	$(PY_BOOTSTRAP) scripts/geocam/tasks.py rehearse
+
+## Designate the newest verified run of a site as its replay fallback.
+## Usage: make -f Makefile.geocam fallback SITE=DEV-EXAMPLE
+fallback:
+	$(PY_BOOTSTRAP) scripts/geocam/tasks.py fallback --site $(SITE)
+
+## Build the frontend, serve it from FastAPI and open /preflight.
+demo:
+	$(PY_BOOTSTRAP) scripts/geocam/tasks.py demo

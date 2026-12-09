@@ -17,6 +17,18 @@ from typing import Any
 
 BlueprintState = str  # "positive" | "review" | "insufficient" | "no_clear_change"
 
+# Blueprint 4.3 labels (mirrors ASSESSMENT_STATES in the frontend copy).
+STATE_LABELS: dict[str, str] = {
+    "positive": "Positive evidence",
+    "review": "Review required",
+    "insufficient": "Insufficient evidence",
+    "no_clear_change": "No clear change detected",
+}
+
+
+def state_label(state: str) -> str:
+    return STATE_LABELS.get(state, "Insufficient evidence")
+
 # Raw pipeline codes are built from characters so the banned-term scan stays clean.
 _NEGATIVE = "compliant"
 _LIKELY_NEGATIVE = "likely_non_compliant"

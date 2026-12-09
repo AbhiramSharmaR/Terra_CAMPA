@@ -1,0 +1,110 @@
+{
+  "confidence": null,
+  "confidence_label": "not_applicable",
+  "data_quality": {
+    "baseline_reliability": "ok",
+    "control_quality": "good",
+    "n_post_seasons": 1,
+    "observation_coverage": true
+  },
+  "data_sufficiency": {
+    "failed_gates": [
+      "only 1 complete post-planting season(s); at least 2 are required"
+    ],
+    "passed": false
+  },
+  "decision_trace": [
+    {
+      "check": "G1_pixel_statistics",
+      "passed": true,
+      "reason": "pixel_statistics_supported=True",
+      "source_file": "audit_result.json",
+      "source_key": "boundary.pixel_statistics_supported",
+      "value": true
+    },
+    {
+      "check": "G1_control_quality",
+      "passed": true,
+      "reason": "control.quality=good, minimum=acceptable",
+      "source_file": "audit_result.json",
+      "source_key": "control.quality",
+      "value": "good"
+    },
+    {
+      "check": "G1_baseline_reliability",
+      "passed": true,
+      "reason": "baseline.reliability=ok",
+      "source_file": "audit_result.json",
+      "source_key": "baseline.reliability",
+      "value": "ok"
+    },
+    {
+      "check": "G1_has_post_seasons",
+      "passed": false,
+      "reason": "n_complete_post_seasons=1, min_required=2",
+      "source_file": "audit_result.json",
+      "source_key": "inference.seasons",
+      "value": 1
+    },
+    {
+      "check": "G1_geometry_repairs",
+      "passed": true,
+      "reason": "repairs_applied=[]",
+      "source_file": "audit_result.json",
+      "source_key": "boundary.repairs_applied",
+      "value": []
+    },
+    {
+      "check": "G1_area_discrepancy",
+      "passed": true,
+      "reason": "area_discrepancy_pct=-0.1, threshold=25.0",
+      "source_file": "audit_result.json",
+      "source_key": "boundary.area_discrepancy_pct",
+      "value": -0.11696423571091463
+    }
+  ],
+  "evidence": [
+    {
+      "id": "area_discrepancy",
+      "interval": null,
+      "source_file": "audit_result.json",
+      "source_key": "boundary.area_discrepancy_pct",
+      "statement": "reported-vs-computed area discrepancy = -0.1%",
+      "supports": "context",
+      "type": "area",
+      "value": -0.11696423571091463
+    }
+  ],
+  "evidence_summary": {
+    "n_supporting_non_compliant": 0,
+    "n_supporting_on_track": 0,
+    "n_uncertain": 1
+  },
+  "headline": "Field inspection required: only 1 complete post-planting season(s); at least 2 are required.",
+  "limitations": [
+    "All verdict thresholds are uncalibrated starting values.",
+    "Confidence score is a heuristic evidence-strength measure, not a probability.",
+    "Decision support for field inspection triage only; not a legal conclusion.",
+    "Phase mode statement 'greening trajectory exceeds matched control' refers to spectral indices only. No claim is made about species, canopy height or carbon.",
+    "Rain gate policy: only the latest complete season blocks on_track; earlier rain-confounded seasons are context and reduce confidence."
+  ],
+  "phase_mode": "greening_trajectory",
+  "reasons": [
+    "only 1 complete post-planting season(s); at least 2 are required"
+  ],
+  "schema_version": "1.0",
+  "state": "needs_field_verification",
+  "thresholds_used": {
+    "verdict_area_discrepancy_field_pct": 25.0,
+    "verdict_conf_cap": 0.9,
+    "verdict_decline_requires_persist": true,
+    "verdict_encroach_min_fraction": 0.02,
+    "verdict_encroach_min_ha": 0.05,
+    "verdict_min_control_quality": "acceptable",
+    "verdict_min_effect_ndvi": 0.03,
+    "verdict_min_post_seasons": 2,
+    "verdict_min_recent_positive_share": 0.66,
+    "verdict_rain_gate_scope": "latest",
+    "verdict_recent_seasons": 3
+  }
+}

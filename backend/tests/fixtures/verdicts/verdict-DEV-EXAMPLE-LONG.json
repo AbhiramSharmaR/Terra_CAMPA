@@ -1,0 +1,285 @@
+{
+  "confidence": null,
+  "confidence_label": "not_applicable",
+  "data_quality": {
+    "baseline_reliability": "ok",
+    "control_quality": "good",
+    "n_post_seasons": 5,
+    "observation_coverage": true
+  },
+  "data_sufficiency": {
+    "failed_gates": [],
+    "passed": true
+  },
+  "decision_trace": [
+    {
+      "check": "G1_pixel_statistics",
+      "passed": true,
+      "reason": "pixel_statistics_supported=True",
+      "source_file": "audit_result.json",
+      "source_key": "boundary.pixel_statistics_supported",
+      "value": true
+    },
+    {
+      "check": "G1_control_quality",
+      "passed": true,
+      "reason": "control.quality=good, minimum=acceptable",
+      "source_file": "audit_result.json",
+      "source_key": "control.quality",
+      "value": "good"
+    },
+    {
+      "check": "G1_baseline_reliability",
+      "passed": true,
+      "reason": "baseline.reliability=ok",
+      "source_file": "audit_result.json",
+      "source_key": "baseline.reliability",
+      "value": "ok"
+    },
+    {
+      "check": "G1_has_post_seasons",
+      "passed": true,
+      "reason": "n_complete_post_seasons=5, min_required=2",
+      "source_file": "audit_result.json",
+      "source_key": "inference.seasons",
+      "value": 5
+    },
+    {
+      "check": "G1_geometry_repairs",
+      "passed": true,
+      "reason": "repairs_applied=[]",
+      "source_file": "audit_result.json",
+      "source_key": "boundary.repairs_applied",
+      "value": []
+    },
+    {
+      "check": "G1_area_discrepancy",
+      "passed": true,
+      "reason": "area_discrepancy_pct=-0.1, threshold=25.0",
+      "source_file": "audit_result.json",
+      "source_key": "boundary.area_discrepancy_pct",
+      "value": -0.11696423571091463
+    },
+    {
+      "check": "N1a_encroach_area",
+      "passed": false,
+      "reason": "encroach_area_ha=0.0000, threshold=0.0799",
+      "source_file": "audit_result.json",
+      "source_key": "encroachment.summary.totals.class_area_ha",
+      "value": 0.0
+    },
+    {
+      "check": "N1a_persists_to_end",
+      "passed": false,
+      "reason": "last_season_encroach_pixels>0 proxy",
+      "source_file": "audit_result.json",
+      "source_key": "encroachment.summary.seasons",
+      "value": false
+    },
+    {
+      "check": "N1a_independent_signal",
+      "passed": true,
+      "reason": "cal_p=0.8400 cal_support=False s1=True (source=global_fallback, polygons_with_s1=0) hansen=False",
+      "source_file": "audit_result.json",
+      "source_key": "encroachment.summary.polygons[].s1_support",
+      "value": {
+        "cal_p": 0.84,
+        "hansen": false,
+        "s1": true,
+        "s1_details": {
+          "n_polygons_with_s1": 0,
+          "n_qualifying_polygons": 0,
+          "n_supported_polygons": 0
+        },
+        "s1_source": "global_fallback"
+      }
+    },
+    {
+      "check": "N1b_flagged_decline",
+      "passed": false,
+      "reason": "n_flagged_declines=0 latest_did=0.03254921293974174 non_positive=False",
+      "source_file": "audit_result.json",
+      "source_key": "persistence.declines",
+      "value": {
+        "latest_did": 0.03254921293974174,
+        "n_flagged": 0
+      }
+    },
+    {
+      "check": "N1c_loss_other_plus_decline",
+      "passed": false,
+      "reason": "loss_other_area_ha=0.0000 threshold=0.0799 n1b=False",
+      "source_file": "audit_result.json",
+      "source_key": "encroachment.summary.totals.class_area_ha",
+      "value": 0.0
+    },
+    {
+      "check": "P1_min_post_seasons",
+      "passed": true,
+      "reason": "n_post=5, min=2",
+      "source_file": "audit_result.json",
+      "source_key": "inference.seasons",
+      "value": 5
+    },
+    {
+      "check": "P1_latest_did",
+      "passed": true,
+      "reason": "latest_did=0.03254921293974174, min=0.03",
+      "source_file": "audit_result.json",
+      "source_key": "inference.seasons[-1].did",
+      "value": 0.03254921293974174
+    },
+    {
+      "check": "P1_ci_lower_positive",
+      "passed": true,
+      "reason": "ci_low=0.0006931617760135137",
+      "source_file": "audit_result.json",
+      "source_key": "inference.seasons[-1].ci_low",
+      "value": 0.0006931617760135137
+    },
+    {
+      "check": "P1_above_placebo_q95",
+      "passed": false,
+      "reason": "did=0.0325, placebo_p95=0.0732",
+      "source_file": "audit_result.json",
+      "source_key": "inference.placebo.seasons.2025.robust.p95",
+      "value": {
+        "did": 0.03254921293974174,
+        "placebo_p95": 0.07321003381110551
+      }
+    },
+    {
+      "check": "P1_recent_positive_share",
+      "passed": true,
+      "reason": "latest 3 complete season(s): 2 positive -> share=0.67, min=0.66",
+      "source_file": "audit_result.json",
+      "source_key": "inference.seasons[*].did",
+      "value": {
+        "min_recent_positive_share": 0.66,
+        "n_positive": 2,
+        "recent_positive_share": 0.6666666666666666,
+        "recent_seasons": 3
+      }
+    },
+    {
+      "check": "P1_positive_share_context",
+      "passed": true,
+      "reason": "context only (not a gate): all-season positive_share=0.40",
+      "source_file": "audit_result.json",
+      "source_key": "persistence.positive_share",
+      "value": 0.4
+    },
+    {
+      "check": "P1_no_rain_confounding",
+      "passed": true,
+      "reason": "scope=latest latest=False earlier_flagged=[2022] gate=False",
+      "source_file": "audit_result.json",
+      "source_key": "inference.seasons[*].rain.confounded",
+      "value": {
+        "earlier_flagged_years": [
+          2022
+        ],
+        "gate": false,
+        "latest": false,
+        "scope": "latest"
+      }
+    },
+    {
+      "check": "P1_no_loss_above_threshold",
+      "passed": true,
+      "reason": "loss_area_ha=0.0000, threshold=0.0799",
+      "source_file": "audit_result.json",
+      "source_key": "encroachment.summary.totals.class_area_ha",
+      "value": 0.0
+    },
+    {
+      "check": "P1_canopy_cover_gain",
+      "passed": true,
+      "reason": "canopy_closure phase: cover fraction gain check deferred to cover_fractions.csv",
+      "source_file": "audit_result.json",
+      "source_key": "series/cover_fractions.csv",
+      "value": null
+    }
+  ],
+  "evidence": [
+    {
+      "id": "area_discrepancy",
+      "interval": null,
+      "source_file": "audit_result.json",
+      "source_key": "boundary.area_discrepancy_pct",
+      "statement": "reported-vs-computed area discrepancy = -0.1%",
+      "supports": "context",
+      "type": "area",
+      "value": -0.11696423571091463
+    },
+    {
+      "id": "encroach_area",
+      "interval": null,
+      "source_file": "audit_result.json",
+      "source_key": "encroachment.summary.totals.class_area_ha",
+      "statement": "persistent encroachment area = 0.0000 ha (threshold 0.0799 ha)",
+      "supports": "uncertain",
+      "type": "encroachment",
+      "value": 0.0
+    },
+    {
+      "id": "did_latest",
+      "interval": [
+        0.0006931617760135137,
+        0.0699823851648719
+      ],
+      "source_file": "series/did_seasons.csv",
+      "source_key": "did",
+      "statement": "latest DiD = +0.033 (CI 0.001..0.070)",
+      "supports": "on_track",
+      "type": "did",
+      "value": 0.03254921293974174
+    },
+    {
+      "id": "rain_earlier_context",
+      "interval": null,
+      "source_file": "audit_result.json",
+      "source_key": "inference.seasons[*].rain.confounded",
+      "statement": "rain-confounded earlier seasons: 2022",
+      "supports": "uncertain",
+      "type": "context",
+      "value": [
+        2022
+      ]
+    }
+  ],
+  "evidence_summary": {
+    "data_quality_score": 0.75,
+    "n_supporting_non_compliant": 0,
+    "n_supporting_on_track": 1,
+    "n_uncertain": 3
+  },
+  "headline": "Field inspection required: latest DiD 0.0325 is not above placebo p95 0.0732.",
+  "limitations": [
+    "All verdict thresholds are uncalibrated starting values.",
+    "Confidence score is a heuristic evidence-strength measure, not a probability.",
+    "Decision support for field inspection triage only; not a legal conclusion.",
+    "Phase mode statement 'vegetation cover fraction and spectral indices are consistent with canopy development relative to matched control' refers to spectral indices only. No claim is made about species, canopy height or carbon.",
+    "One or more seasons are rainfall-confounded; confidence is reduced.",
+    "Rain gate policy: only the latest complete season blocks on_track; earlier rain-confounded seasons are context and reduce confidence."
+  ],
+  "phase_mode": "canopy_closure",
+  "reasons": [
+    "latest DiD 0.0325 is not above placebo p95 0.0732"
+  ],
+  "schema_version": "1.0",
+  "state": "needs_field_verification",
+  "thresholds_used": {
+    "verdict_area_discrepancy_field_pct": 25.0,
+    "verdict_conf_cap": 0.9,
+    "verdict_decline_requires_persist": true,
+    "verdict_encroach_min_fraction": 0.02,
+    "verdict_encroach_min_ha": 0.05,
+    "verdict_min_control_quality": "acceptable",
+    "verdict_min_effect_ndvi": 0.03,
+    "verdict_min_post_seasons": 2,
+    "verdict_min_recent_positive_share": 0.66,
+    "verdict_rain_gate_scope": "latest",
+    "verdict_recent_seasons": 3
+  }
+}

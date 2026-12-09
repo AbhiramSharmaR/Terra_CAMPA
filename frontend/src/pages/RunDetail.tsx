@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { PageTransition } from '@/components/common/PageTransition'
 import { SourceValue } from '@/components/common/SourceValue'
 import { StatePanel } from '@/components/common/StatePanel'
+import { ReplayBanner } from '@/components/run/ReplayBanner'
 import { StageRail } from '@/components/run/StageRail'
 import { API_BASE } from '@/api/client'
 import { ASSESSMENT_DISCLAIMER } from '@/copy/assessment'
@@ -10,8 +11,8 @@ import { RUN_DETAIL, RUN_STATUS } from '@/copy'
 import { useRun, useSite } from '@/hooks/useCampa'
 import { formatDateTime, formatCount } from '@/lib/format'
 
-function artifactHref(id: string): string {
-  return `${API_BASE}/api/v1/artifacts/${encodeURIComponent(id)}`
+function artifactHref(runId: string, id: string): string {
+  return `${API_BASE}/api/v1/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(id)}`
 }
 
 export function RunDetail() {
@@ -63,6 +64,7 @@ export function RunDetail() {
   return (
     <PageTransition>
       <div className="page page--wide">
+        <ReplayBanner replayOf={detail.data.is_replay ? detail.data.replay_of : null} />
         <Link className="back-link" to={`/sites/${siteId}`}>
           ← {site.data?.site.site_name ?? RUN_DETAIL.backToSite}
         </Link>
@@ -190,7 +192,7 @@ export function RunDetail() {
                       <td>{formatCount(artifact.size)} B</td>
                       <td className="mono">{artifact.sha256.slice(0, 16)}…</td>
                       <td>
-                        <a href={artifactHref(artifact.id)} target="_blank" rel="noreferrer noopener">
+                        <a href={artifactHref(run.run_id, artifact.id)} target="_blank" rel="noreferrer noopener">
                           {RUN_DETAIL.download}
                         </a>
                       </td>

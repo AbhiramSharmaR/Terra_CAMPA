@@ -143,3 +143,23 @@ def test_dev_example_real_pipeline(tmp_path: Path) -> None:
         ).json()
         assert any("PASS: bundle" in line for line in stdout["lines"])
         assert any("Grid consistency" in line for line in stdout["lines"])
+
+        # Phase 4: pipeline report keyed on the explicit bundle id, then live
+        # verification; the GeoCAM assessment composes from the same artifacts.
+        assert detail["bundle_id"]
+        report = client.post(f"/api/v1/runs/{run_id}/reports/pipeline").json()
+        assert report["type"] == "pipeline"
+        assert report["bundle_id"] == detail["bundle_id"]
+        assert report["verification"]["status"] == "pass", report
+        assert client.get(f"/api/v1/runs/{run_id}/reports/{report['report_id']}").status_code == 200
+
+        assessment = client.post(f"/api/v1/runs/{run_id}/reports/assessment").json()
+        assert assessment["status"] in {"generated", "html_only"}
+        assert client.get(f"/api/v1/runs/{run_id}/reports/{assessment['report_id']}").status_code == 200
+
+        listing = client.get(f"/api/v1/runs/{run_id}/reports").json()
+        assert {r["report_id"] for r in listing["reports"]} >= {report["report_id"], assessment["report_id"]}
+
+        # Provenance verify returns real CLI results.
+        verify = client.post(f"/api/v1/runs/{run_id}/provenance/verify").json()
+        assert any(r["status"] == "pass" for r in verify["results"]), verify

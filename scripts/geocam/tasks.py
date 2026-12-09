@@ -12,6 +12,9 @@ Mirrors the ``Makefile.geocam`` targets without requiring GNU make on Windows::
     python scripts/geocam/tasks.py test
     python scripts/geocam/tasks.py reindex
     python scripts/geocam/tasks.py guard
+    python scripts/geocam/tasks.py rehearse          # offline end-to-end rehearsal
+    python scripts/geocam/tasks.py fallback --site DEV-EXAMPLE
+    python scripts/geocam/tasks.py demo              # build + serve + open /preflight
 
 The protected audit pipeline is never invoked by these tasks except through the
 API, which runs it as a subprocess via ``GEOCAM_PIPELINE_PYTHON`` (environment or
@@ -21,12 +24,14 @@ API, which runs it as a subprocess via ``GEOCAM_PIPELINE_PYTHON`` (environment o
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
+import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -112,23 +117,24 @@ def _check_pipeline_python() -> bool:
     return True
 
 
-def _api_command(*extra: str) -> list[str]:
+def _api_command(*extra: str, port: int = API_PORT) -> list[str]:
     return [
         _backend_python(),
         str(BACKEND / "scripts" / "run_api.py"),
         "--host",
         API_HOST,
         "--port",
-        str(API_PORT),
+        str(port),
         *extra,
     ]
 
 
-def _wait_for_health(timeout: float = 45.0) -> bool:
+def _wait_for_health(port: int = API_PORT, timeout: float = 45.0) -> bool:
+    url = "http://%s:%d/api/v1/health" % (API_HOST, port)
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            with urllib.request.urlopen(API_HEALTH, timeout=2) as response:
+            with urllib.request.urlopen(url, timeout=2) as response:
                 if response.status == 200:
                     return True
         except (urllib.error.URLError, OSError, ValueError):
@@ -142,6 +148,8 @@ def task_setup(_: argparse.Namespace) -> None:
     _run_ok(
         [_backend_python(), "-m", "pip", "install", "-r", str(BACKEND / "requirements.txt")]
     )
+    # One-time online step: the Chromium browser used to render report PDFs.
+    _run([_backend_python(), "-m", "playwright", "install", "chromium"])
     _run_ok([_npm(), "install"], cwd=FRONTEND)
 
 
@@ -234,6 +242,226 @@ def task_guard(_: argparse.Namespace) -> None:
     )
 
 
+# ---------------------------------------------------------------------------
+# Demo hardening (Phase 4, F)
+# ---------------------------------------------------------------------------
+
+_UNREACHABLE_PROXY = "http://127.0.0.1:9"
+
+
+def _offline_env() -> dict[str, str]:
+    env = os.environ.copy()
+    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        env[key] = _UNREACHABLE_PROXY
+    env["NO_PROXY"] = "127.0.0.1,localhost,::1"
+    env["no_proxy"] = "127.0.0.1,localhost,::1"
+    return env
+
+
+def _http_json(method: str, url: str, payload: dict | None = None, timeout: float = 60.0):
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = urllib.request.Request(
+        url, data=data, method=method, headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        body = response.read().decode("utf-8")
+    return json.loads(body) if body else None
+
+
+def _registered_sites() -> list[str]:
+    root = ROOT / "data" / "campa_sites"
+    sites: list[str] = []
+    if not root.is_dir():
+        return sites
+    for entry in sorted(root.iterdir()):
+        if entry.is_dir() and (entry / "site.json").is_file() and not (entry / ".geocam_fixture").is_file():
+            sites.append(entry.name)
+    return sites
+
+
+def _latest_verified_run(site_id: str) -> dict | None:
+    """Scan runs/ for the newest completed, verified run of a site."""
+
+    runs_root = ROOT / "runs"
+    best: dict | None = None
+    if not runs_root.is_dir():
+        return None
+    for entry in sorted(runs_root.iterdir()):
+        request_path = entry / "request.json"
+        job_path = entry / "job.json"
+        if not (entry.is_dir() and request_path.is_file() and job_path.is_file()):
+            continue
+        try:
+            request = json.loads(request_path.read_text(encoding="utf-8"))
+            job = json.loads(job_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if request.get("site_id") != site_id or request.get("mode") == "replay":
+            continue
+        steps = job.get("steps") or []
+        verified = any(s.get("stage") == "verify_bundle" and s.get("status") == "completed" for s in steps)
+        completed = job.get("status") == "completed" or (
+            steps and all(s.get("status") == "completed" for s in steps)
+        )
+        if not (completed and verified):
+            continue
+        created = job.get("created_at") or ""
+        if best is None or created > best["created_at"]:
+            bundle_id = next((s.get("bundle_id") for s in steps if s.get("stage") == "run_audit" and s.get("bundle_id")), None)
+            best = {"run_id": entry.name, "created_at": created, "bundle_id": bundle_id}
+    return best
+
+
+def task_fallback(args: argparse.Namespace) -> None:
+    site_id = getattr(args, "site", None)
+    if not site_id:
+        raise SystemExit("fallback requires --site <site_id>")
+    run = _latest_verified_run(site_id)
+    if run is None:
+        raise SystemExit("no completed, verified run found for %s" % site_id)
+    fallback_path = ROOT / "runs" / "_fallback.json"
+    data: dict = {}
+    if fallback_path.is_file():
+        try:
+            data = json.loads(fallback_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+    data[site_id] = {
+        "site_id": site_id,
+        "run_id": run["run_id"],
+        "bundle_id": run["bundle_id"],
+        "reports": [],
+        "designated_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    fallback_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    print("GeoCAM fallback: %s -> run %s (bundle %s)" % (site_id, run["run_id"], run["bundle_id"]))
+
+
+def task_rehearse(args: argparse.Namespace) -> None:
+    """Offline end-to-end rehearsal (F1)."""
+
+    if not _check_pipeline_python():
+        raise SystemExit(2)
+    sites = [s.strip() for s in (getattr(args, "sites", None) or "").split(",") if s.strip()]
+    if not sites:
+        sites = _registered_sites()
+    if not sites:
+        raise SystemExit("no registered sites to rehearse")
+
+    port = int(getattr(args, "port", None) or API_PORT)
+    base = "http://%s:%d" % (API_HOST, port)
+    env = _offline_env()
+    results: dict = {"started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "port": port, "sites": {}}
+    api = subprocess.Popen(_api_command(port=port), cwd=str(ROOT), env=env)
+    try:
+        print("GeoCAM rehearse: waiting for %s/api/v1/health (offline proxy %s) …" % (base, _UNREACHABLE_PROXY))
+        if not _wait_for_health(port=port):
+            results["ok"] = False
+            results["error"] = "API did not become healthy"
+            return
+        steps_ok = True
+        first_run = None
+        for site in sites:
+            site_result: dict = {}
+            try:
+                started = time.time()
+                created = _http_json("POST", "%s/api/v1/campa/sites/%s/runs" % (base, site), {})
+                run_id = created["run_id"]
+                if first_run is None:
+                    first_run = (site, run_id)
+                while True:
+                    job = _http_json("GET", "%s/api/v1/jobs/%s" % (base, run_id))
+                    if job["status"] in {"completed", "failed", "cancelled", "interrupted"}:
+                        break
+                    time.sleep(2.0)
+                site_result["run_id"] = run_id
+                site_result["status"] = job["status"]
+                site_result["run_seconds"] = round(time.time() - started, 1)
+                if job["status"] == "completed":
+                    _http_json("POST", "%s/api/v1/runs/%s/reports/pipeline" % (base, run_id), {})
+                    _http_json("POST", "%s/api/v1/runs/%s/reports/assessment" % (base, run_id))
+                    verify = _http_json("POST", "%s/api/v1/runs/%s/provenance/verify" % (base, run_id))
+                    site_result["verification"] = [r.get("status") for r in verify.get("results", [])]
+                else:
+                    steps_ok = False
+            except Exception as exc:  # noqa: BLE001
+                site_result["error"] = str(exc)
+                steps_ok = False
+            results["sites"][site] = site_result
+
+        walkthrough_cmd = [_backend_python(), str(ROOT / "scripts" / "geocam" / "walkthrough.py"), "--base-url", base]
+        if first_run:
+            walkthrough_cmd += ["--site", first_run[0], "--run", first_run[1]]
+        print("+ %s" % " ".join(walkthrough_cmd))
+        walk = subprocess.run(walkthrough_cmd, env=env, capture_output=True, text=True)
+        results["walkthrough"] = {"returncode": walk.returncode, "stdout": walk.stdout[-2000:], "stderr": walk.stderr[-1000:]}
+        blocked = []
+        try:
+            blocked = json.loads(walk.stdout).get("blocked", [])
+        except Exception:  # noqa: BLE001
+            pass
+        results["ok"] = bool(steps_ok and walk.returncode == 0 and not blocked)
+        results["blocked_requests"] = blocked
+    finally:
+        results["finished_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        target = ROOT / "geocam_cache" / "rehearsal" / "latest.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+        if api.poll() is None:
+            api.terminate()
+            try:
+                api.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                api.kill()
+    print(json.dumps(results, indent=2))
+    if not results.get("ok"):
+        raise SystemExit(1)
+
+
+def task_demo(args: argparse.Namespace) -> None:
+    """Build the frontend, serve it from FastAPI, open /preflight."""
+
+    if not _check_pipeline_python():
+        raise SystemExit(2)
+    _run_ok([_npm(), "run", "build"], cwd=FRONTEND)
+    api = subprocess.Popen(_api_command(), cwd=str(ROOT))
+    try:
+        if not _wait_for_health():
+            print("GeoCAM demo: the API did not become healthy; stopping.", flush=True)
+            raise SystemExit(1)
+        url = "http://%s:%d/preflight" % (API_HOST, API_PORT)
+        print(
+            "GeoCAM demo ready.\n"
+            "  Preflight: %s\n"
+            "  Open this first and confirm 'Ready for demo'.\n\n"
+            "Walkthrough:\n"
+            "  1. Preflight — every item green.\n"
+            "  2. Overview — three registered sites.\n"
+            "  3. Site -> Run Monitoring Analysis -> watch truthful stages.\n"
+            "  4. Workspace — layers, before/after, trajectory, assessment.\n"
+            "  5. Generate report — pipeline report and GeoCAM assessment.\n"
+            "  6. Data & provenance — verify the hash chain.\n"
+            "  Fallback: on a failed live run, open the labelled replay.\n"
+            % url,
+            flush=True,
+        )
+        try:
+            webbrowser.open(url)
+        except Exception:  # noqa: BLE001
+            pass
+        while api.poll() is None:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if api.poll() is None:
+            api.terminate()
+            try:
+                api.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                api.kill()
+
+
 TASKS = {
     "setup": task_setup,
     "api": task_api,
@@ -244,6 +472,9 @@ TASKS = {
     "test": task_test,
     "reindex": task_reindex,
     "guard": task_guard,
+    "rehearse": task_rehearse,
+    "fallback": task_fallback,
+    "demo": task_demo,
 }
 
 
@@ -256,6 +487,9 @@ def main(argv: list[str] | None = None) -> int:
         help="For dev/api: use the backend test fixtures instead of real data.",
     )
     parser.add_argument("--run", default=None, help="For reindex: a single run id.")
+    parser.add_argument("--sites", default=None, help="For rehearse: comma-separated site ids.")
+    parser.add_argument("--site", default=None, help="For fallback: the site id.")
+    parser.add_argument("--port", type=int, default=None, help="For rehearse/demo: API port.")
     args = parser.parse_args(argv)
     TASKS[args.task](args)
     return 0

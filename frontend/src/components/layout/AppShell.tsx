@@ -1,4 +1,4 @@
-import { Outlet } from 'react-router-dom'
+import { NavLink, Outlet } from 'react-router-dom'
 
 import { hasFixture, useSites } from '@/hooks/useCampa'
 
@@ -28,6 +28,9 @@ export function AppShell() {
         <SideRail />
         <div className="shell__content">
           <div className="topbar">
+            <NavLink to="/preflight" className="topbar__link">
+              Preflight
+            </NavLink>
             <ApiStatus />
           </div>
           <main className="shell__main" id="main">
