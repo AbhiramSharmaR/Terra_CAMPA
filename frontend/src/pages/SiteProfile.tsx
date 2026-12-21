@@ -10,8 +10,17 @@ import { StatePanel } from '@/components/common/StatePanel'
 import { GridDistortionFX } from '@/components/fx/GridDistortionFX'
 import { SiteMapLazy as SiteMap } from '@/components/map/SiteMapLazy'
 import { AcquisitionTimeline, type TimelineMark } from '@/components/site/AcquisitionTimeline'
+import { DataReadiness } from '@/components/site/DataReadiness'
+import { ExamplePlotChip } from '@/components/site/ExamplePlotChip'
 import { ReadinessChecklist } from '@/components/site/ReadinessChecklist'
-import { DISCLAIMER, FIELD_LABELS, NOT_AVAILABLE, RUN_STATUS, SITE_PROFILE } from '@/copy'
+import {
+  DISCLAIMER,
+  EXAMPLE,
+  FIELD_LABELS,
+  NOT_AVAILABLE,
+  RUN_STATUS,
+  SITE_PROFILE,
+} from '@/copy'
 import { useSite, useSiteRuns } from '@/hooks/useCampa'
 import { useThumbnail } from '@/hooks/useWorkspace'
 import { formatDate, formatDateRange, formatDateTime, formatHectares } from '@/lib/format'
@@ -66,7 +75,19 @@ export function SiteProfile() {
     )
   }
 
-  const { site, readiness, boundary, cache, config, is_fixture: isFixture } = detail.data
+  const {
+    site,
+    readiness,
+    boundary,
+    cache,
+    config,
+    is_fixture: isFixture,
+    site_kind: siteKind,
+    display_name: displayNameRaw,
+    example,
+  } = detail.data
+  const isExample = siteKind === 'example'
+  const displayName = displayNameRaw ?? site.site_name
   const documents = site.supporting_documents ?? []
   const limitations = site.limitations ?? []
   const period = cache?.date_range ?? site.satellite_period
@@ -99,7 +120,10 @@ export function SiteProfile() {
 
   const mapSite = {
     site_id: site.site_id,
-    site_name: site.site_name,
+    site_name: displayName,
+    site_kind: siteKind,
+    display_name: displayName,
+    accent_color: detail.data.accent_color ?? null,
     state: site.state,
     district: site.district,
     division: site.division,
@@ -137,14 +161,22 @@ export function SiteProfile() {
           onBlur={() => setFxActive(false)}
         >
           <div className="profile-head__text">
-            <p className="eyebrow mono">{site.site_id}</p>
-            <h1 className="page__title">{site.site_name}</h1>
+            {isExample ? (
+              <ExamplePlotChip />
+            ) : (
+              <p className="eyebrow mono">{site.site_id}</p>
+            )}
+            <h1 className="page__title">{displayName}</h1>
             <div className="row">
-              <GradeBadge grade={readiness.grade} />
-              {isFixture ? <span className="badge badge--B">Fixture</span> : null}
-              <span className="section__note">
-                <SourceValue value={site.state} /> · <SourceValue value={site.district} />
-              </span>
+              {isExample ? null : <GradeBadge grade={readiness.grade} />}
+              {isFixture && !isExample ? <span className="badge badge--B">Fixture</span> : null}
+              {isExample ? (
+                <span className="section__note">{site.site_name}</span>
+              ) : (
+                <span className="section__note">
+                  <SourceValue value={site.state} /> · <SourceValue value={site.district} />
+                </span>
+              )}
               <Link className="btn btn--solid" to={`/sites/${site.site_id}/run`}>
                 Run analysis
               </Link>
@@ -157,7 +189,7 @@ export function SiteProfile() {
             }
             active={fxActive}
             className="profile-head__fx"
-            label={`Boundary outline for ${site.site_name}`}
+            label={`Boundary outline for ${displayName}`}
             caption={
               thumbnail.data?.available ? (
                 <>
@@ -179,10 +211,21 @@ export function SiteProfile() {
         <section className="section" aria-labelledby="profile-fields">
           <div className="section__head">
             <h2 id="profile-fields" className="section__title">
-              {SITE_PROFILE.profileTitle}
+              {isExample ? EXAMPLE.aboutTitle : SITE_PROFILE.profileTitle}
             </h2>
-            <span className="section__note">{SITE_PROFILE.profileNote}</span>
+            <span className="section__note">
+              {isExample ? EXAMPLE.aboutBody : SITE_PROFILE.profileNote}
+            </span>
           </div>
+          {isExample && example ? (
+            <div className="example-panel" data-testid="example-panel">
+              <DataReadiness facts={example} />
+              <details className="campa-collapse" data-testid="campa-collapse">
+                <summary>{EXAMPLE.campaLine}</summary>
+                <p>{EXAMPLE.campaCollapsed}</p>
+              </details>
+            </div>
+          ) : (
           <div className="profile-grid">
             <dl className="fields">
               <Field label={FIELD_LABELS.site_id}>
@@ -281,6 +324,7 @@ export function SiteProfile() {
               ) : null}
             </aside>
           </div>
+          )}
         </section>
 
         <section className="section" aria-labelledby="timeline-title">

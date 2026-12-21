@@ -35,6 +35,23 @@ function useFps(active: boolean) {
   return fps
 }
 
+/** Count the WebGL canvases currently mounted anywhere in the document. */
+function useCanvasCount() {
+  const [count, setCount] = useState(0)
+  useEffect(() => {
+    const update = () => setCount(document.querySelectorAll('canvas').length)
+    update()
+    const observer = new MutationObserver(update)
+    observer.observe(document.body, { childList: true, subtree: true })
+    const timer = window.setInterval(update, 1000)
+    return () => {
+      observer.disconnect()
+      window.clearInterval(timer)
+    }
+  }, [])
+  return count
+}
+
 function Range({
   label,
   value,
@@ -73,6 +90,7 @@ export function DevFx() {
   const webgl2 = useWebGL2()
   const live = effectsEnabled && webgl2
   const fps = useFps(live)
+  const canvasCount = useCanvasCount()
 
   const fieldColors = ['#1F3D2B', '#A9B59B', '#B7791F']
   const canopyColors = ['#A9B59B', '#4F7A5C', '#B7791F']
@@ -107,6 +125,7 @@ export function DevFx() {
           <div className="dev-status mono" data-live={live ? 'true' : 'false'}>
             <span>{live ? 'WebGL2 live' : 'Static fallback'}</span>
             <span>{fps} fps</span>
+            <span data-testid="canvas-count">WebGL canvases: {canvasCount} / 3</span>
             <span>theme: {theme}</span>
           </div>
         </header>

@@ -318,6 +318,32 @@
         }
       }
     },
+    "/api/v1/monitoring": {
+      "get": {
+        "tags": [
+          "monitoring"
+        ],
+        "summary": "List Monitoring",
+        "description": "Latest completed+verified run per site for the Site Monitoring hub.\n\nA run qualifies when its rollup status is ``completed`` and it has a\ncompleted ``verify_bundle`` step (``bundle_verified``).  The latest such\nrun per site wins, ordered by ``finished_at`` then ``created_at``.",
+        "operationId": "list_monitoring_api_v1_monitoring_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MonitoringEntry"
+                  },
+                  "type": "array",
+                  "title": "Response List Monitoring Api V1 Monitoring Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/jobs/{run_id}": {
       "get": {
         "tags": [
@@ -2389,6 +2415,125 @@
         "title": "EnvironmentCapture",
         "description": "Reproducibility snapshot recorded with every run (Phase 4, A3)."
       },
+      "ExampleSiteFacts": {
+        "properties": {
+          "plot_label": {
+            "type": "string",
+            "title": "Plot Label"
+          },
+          "imagery_window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SatellitePeriod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sentinel2_scenes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sentinel2 Scenes"
+          },
+          "sentinel1_scenes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sentinel1 Scenes"
+          },
+          "rainfall_months": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rainfall Months"
+          },
+          "grid_width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid Width"
+          },
+          "grid_height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid Height"
+          },
+          "resolution_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution M"
+          },
+          "coverage_km": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage Km"
+          },
+          "cache_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Key"
+          },
+          "readiness_checks": {
+            "items": {
+              "$ref": "#/components/schemas/ReadinessCheck"
+            },
+            "type": "array",
+            "title": "Readiness Checks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plot_label"
+        ],
+        "title": "ExampleSiteFacts",
+        "description": "Presentation facts for a demonstration plot (never a CAMPA record)."
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -2966,6 +3111,101 @@
           "more_available"
         ],
         "title": "LogResponse"
+      },
+      "MonitoringEntry": {
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "title": "Site Id"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "site_kind": {
+            "type": "string",
+            "enum": [
+              "campa",
+              "example"
+            ],
+            "title": "Site Kind",
+            "default": "campa"
+          },
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "bundle_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle Id"
+          },
+          "bundle_verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle Verified"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          }
+        },
+        "type": "object",
+        "required": [
+          "site_id",
+          "run_id",
+          "status",
+          "created_at"
+        ],
+        "title": "MonitoringEntry",
+        "description": "Latest completed+verified run for a site, used by Site Monitoring."
       },
       "PipelineStepInfo": {
         "properties": {
@@ -3579,6 +3819,17 @@
             ],
             "title": "Bundle Id"
           },
+          "bundle_verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle Verified"
+          },
           "verdict": {
             "anyOf": [
               {
@@ -3775,6 +4026,58 @@
             "type": "boolean",
             "title": "Is Fixture",
             "default": false
+          },
+          "site_kind": {
+            "type": "string",
+            "enum": [
+              "campa",
+              "example"
+            ],
+            "title": "Site Kind",
+            "default": "campa"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "display_subtitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Subtitle"
+          },
+          "accent_color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accent Color"
+          },
+          "example": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExampleSiteFacts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "validation": {
             "$ref": "#/components/schemas/ValidationSummary"
@@ -4292,6 +4595,80 @@
             "type": "boolean",
             "title": "Is Fixture",
             "default": false
+          },
+          "site_kind": {
+            "type": "string",
+            "enum": [
+              "campa",
+              "example"
+            ],
+            "title": "Site Kind",
+            "default": "campa"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "display_subtitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Subtitle"
+          },
+          "accent_color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accent Color"
+          },
+          "cache_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Path"
+          },
+          "cache_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Key"
+          },
+          "example": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExampleSiteFacts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -4619,6 +4996,45 @@
               }
             ],
             "title": "Caption"
+          },
+          "corners": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corners"
+          },
+          "resolution_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution M"
+          },
+          "coverage_km": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage Km"
           }
         },
         "type": "object",

@@ -170,6 +170,7 @@ class RunSummary(StrictModel):
     created_at: datetime
     finished_at: datetime | None = None
     bundle_id: str | None = None
+    bundle_verified: bool | None = None
     verdict: str | None = None
     is_fixture: bool = False
     is_replay: bool = False

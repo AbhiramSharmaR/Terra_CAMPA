@@ -166,3 +166,10 @@ class ThumbnailMeta(BaseModel):
     width: int | None = None
     height: int | None = None
     caption: str | None = None
+    #: Geographic corners [lon, lat] of the rendered thumbnail extent, clockwise
+    #: from top-left, for MapLibre image-source placement.
+    corners: list[list[float]] | None = None
+    #: Ground resolution in metres per pixel (native resolution).
+    resolution_m: float | None = None
+    #: Padded extent in kilometres across (grid width × resolution / 1000).
+    coverage_km: float | None = None

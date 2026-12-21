@@ -4,7 +4,8 @@ import { SETTINGS } from '@/copy'
 
 export function SettingsControls() {
   const { theme, toggleTheme } = useTheme()
-  const { reduceEffects, setReduceEffects, systemReducedMotion } = useEffects()
+  const { reduceEffects, setReduceEffects, systemReducedMotion, showEffectsAnyway } =
+    useEffects()
   const themeName = theme === 'field' ? SETTINGS.field : SETTINGS.canopy
 
   return (
@@ -28,9 +29,23 @@ export function SettingsControls() {
         />
         <span>
           {SETTINGS.reduceEffects}
-          {systemReducedMotion ? <em className="settings__system"> (system setting active)</em> : null}
+          {systemReducedMotion ? (
+            <span className="settings__system">
+              (system setting active){showEffectsAnyway ? ' — effects shown anyway' : null}
+            </span>
+          ) : null}
         </span>
       </label>
+      {systemReducedMotion && reduceEffects ? (
+        <button
+          type="button"
+          className="btn btn--ghost btn--small"
+          onClick={() => setReduceEffects(false)}
+          data-testid="show-effects-anyway"
+        >
+          {SETTINGS.showEffectsAnyway}
+        </button>
+      ) : null}
       <p className="settings__hint">{SETTINGS.reduceEffectsHint}</p>
     </div>
   )

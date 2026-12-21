@@ -1,6 +1,6 @@
 """Pydantic v2 contracts for the GeoCAM site registry and API."""
 
-from datetime import date as Date
+from datetime import date as Date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -166,6 +166,25 @@ class ValidationSummary(BaseModel):
     warnings: list[str]
 
 
+SiteKind = Literal["campa", "example"]
+
+
+class ExampleSiteFacts(BaseModel):
+    """Presentation facts for a demonstration plot (never a CAMPA record)."""
+
+    plot_label: str
+    imagery_window: SatellitePeriod | None = None
+    sentinel2_scenes: int | None = None
+    sentinel1_scenes: int | None = None
+    rainfall_months: int | None = None
+    grid_width: int | None = None
+    grid_height: int | None = None
+    resolution_m: float | None = None
+    coverage_km: float | None = None
+    cache_key: str | None = None
+    readiness_checks: list[ReadinessCheck] = Field(default_factory=list)
+
+
 class SiteSummary(BaseModel):
     site_id: str
     site_name: str
@@ -189,6 +208,13 @@ class SiteSummary(BaseModel):
     boundary_area_ha: float | None = None
     boundary_valid: bool | None = None
     is_fixture: bool = False
+    site_kind: SiteKind = "campa"
+    display_name: str | None = None
+    display_subtitle: str | None = None
+    accent_color: str | None = None
+    cache_path: str | None = None
+    cache_key: str | None = None
+    example: ExampleSiteFacts | None = None
 
 
 class PipelineStepInfo(BaseModel):
@@ -220,7 +246,27 @@ class SiteDetail(BaseModel):
     config: ConfigSummary | None = None
     pipeline: PipelineSummary | None = None
     is_fixture: bool = False
+    site_kind: SiteKind = "campa"
+    display_name: str | None = None
+    display_subtitle: str | None = None
+    accent_color: str | None = None
+    example: ExampleSiteFacts | None = None
     validation: ValidationSummary
+
+
+class MonitoringEntry(BaseModel):
+    """Latest completed+verified run for a site, used by Site Monitoring."""
+
+    site_id: str
+    display_name: str | None = None
+    site_kind: SiteKind = "campa"
+    run_id: str
+    status: str
+    created_at: datetime
+    finished_at: datetime | None = None
+    bundle_id: str | None = None
+    bundle_verified: bool | None = None
+    verdict: str | None = None
 
 
 class HealthResponse(BaseModel):

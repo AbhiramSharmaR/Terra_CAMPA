@@ -82,6 +82,7 @@ function ReportCard({
   )
 }
 
+/** Expandable per-run report generator + list, used inside the run table. */
 function RunReports({ run }: { run: RunSummary }) {
   const reports = useRunReports(run.run_id)
   const pipeline = useGeneratePipelineReport(run.run_id)
@@ -97,7 +98,7 @@ function RunReports({ run }: { run: RunSummary }) {
         <div className="run-reports__actions">
           <button
             type="button"
-            className="btn btn--small"
+            className="btn btn--solid btn--small"
             disabled={busy}
             onClick={() => assessment.mutate()}
           >
@@ -105,7 +106,7 @@ function RunReports({ run }: { run: RunSummary }) {
           </button>
           <button
             type="button"
-            className="btn btn--ghost btn--small"
+            className="btn btn--small"
             disabled={busy}
             onClick={() => pipeline.mutate()}
           >
@@ -125,30 +126,128 @@ function RunReports({ run }: { run: RunSummary }) {
         <p className="muted small">{REPORTS.empty}</p>
       )}
       {viewing ? (
-        <div className="report-viewer" data-testid="report-viewer">
-          <div className="report-viewer__bar">
-            <span>{REPORTS.typeLabels[viewing.type] ?? viewing.type}</span>
-            <div>
-              <a className="btn btn--ghost btn--small" href={reportUrl(viewing.run_ids[0], viewing.report_id)} download>
-                {REPORTS.download}
-              </a>
-              <button type="button" className="btn btn--small" onClick={() => setViewing(null)}>
-                Close
-              </button>
-            </div>
-          </div>
-          <iframe
-            title="Report viewer"
-            src={reportUrl(viewing.run_ids[0], viewing.report_id)}
-            className="report-viewer__frame"
-          />
-        </div>
+        <ReportDrawer report={viewing} onClose={() => setViewing(null)} />
       ) : null}
     </div>
   )
 }
 
-function ConsolidatedBuilder({ completedRuns, sites }: { completedRuns: RunSummary[]; sites: Map<string, string> }) {
+/** Right-hand PDF drawer for a report. */
+function ReportDrawer({
+  report,
+  onClose,
+}: {
+  report: ReportRecord
+  onClose: () => void
+}) {
+  return (
+    <div className="report-viewer" data-testid="report-drawer" role="dialog" aria-modal="true">
+      <div className="report-viewer__bar">
+        <span>{REPORTS.typeLabels[report.type] ?? report.type}</span>
+        <div className="report-viewer__actions">
+          <a
+            className="btn btn--ghost btn--small"
+            href={reportUrl(report.run_ids[0], report.report_id)}
+            download
+          >
+            {REPORTS.download}
+          </a>
+          <button type="button" className="btn btn--small" onClick={onClose}>
+            {REPORTS.closeDrawer}
+          </button>
+        </div>
+      </div>
+      <iframe
+        title="Report viewer"
+        src={reportUrl(report.run_ids[0], report.report_id)}
+        className="report-viewer__frame"
+      />
+    </div>
+  )
+}
+
+function RunTable({ runs }: { runs: RunSummary[] }) {
+  const [showAll, setShowAll] = useState(false)
+  const [expanded, setExpanded] = useState<string | null>(null)
+
+  const live = runs.filter((run) => !run.is_replay)
+  const replays = runs.filter((run) => run.is_replay)
+  const visible = showAll ? live : live.slice(0, 5)
+
+  return (
+    <div className="report-runs">
+      <div className="table-wrap">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Run</th>
+              <th scope="col">Requested</th>
+              <th scope="col">Status</th>
+              <th scope="col">Bundle</th>
+              <th scope="col">Reports</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visible.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="data-table__empty">
+                  No runs for this site.
+                </td>
+              </tr>
+            ) : (
+              visible.map((run) => (
+                <tr key={run.run_id}>
+                  <td className="mono">{run.run_id}</td>
+                  <td>{formatDateTime(run.created_at) ?? '—'}</td>
+                  <td>{run.status}</td>
+                  <td className="mono">{run.bundle_id ?? '—'}</td>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--small"
+                      aria-expanded={expanded === run.run_id}
+                      onClick={() => setExpanded(expanded === run.run_id ? null : run.run_id)}
+                    >
+                      {expanded === run.run_id ? 'Hide reports' : 'Reports'}
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+      {live.length > 5 ? (
+        <button type="button" className="btn btn--ghost btn--small show-all" onClick={() => setShowAll((v) => !v)}>
+          {showAll ? 'Show 5 recent' : `Show all ${live.length}`}
+        </button>
+      ) : null}
+      {expanded ? (
+        <RunReports run={runs.find((run) => run.run_id === expanded) as RunSummary} />
+      ) : null}
+      {replays.length ? (
+        <details className="replay-list">
+          <summary>Replays ({replays.length})</summary>
+          <ul>
+            {replays.map((replay) => (
+              <li key={replay.run_id} className="mono">
+                {replay.run_id} · replay of {replay.replay_of}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  )
+}
+
+function ConsolidatedBuilder({
+  completedRuns,
+  sites,
+}: {
+  completedRuns: RunSummary[]
+  sites: Map<string, string>
+}) {
   const consolidated = useConsolidatedReports()
   const create = useCreateConsolidatedReport()
   const [selected, setSelected] = useState<Record<string, string>>({})
@@ -166,7 +265,7 @@ function ConsolidatedBuilder({ completedRuns, sites }: { completedRuns: RunSumma
   const chosen = Object.values(selected).filter(Boolean)
 
   return (
-    <section className="panel" data-testid="consolidated-builder">
+    <section className="panel builder-sticky" data-testid="consolidated-builder">
       <h2 className="panel__title">{REPORTS.builderTitle}</h2>
       <p className="muted small">{REPORTS.builderNote}</p>
       {bySite.size === 0 ? (
@@ -197,7 +296,7 @@ function ConsolidatedBuilder({ completedRuns, sites }: { completedRuns: RunSumma
           </ul>
           <button
             type="button"
-            className="btn"
+            className="btn btn--solid btn--small"
             disabled={chosen.length === 0 || create.isPending}
             onClick={() => create.mutate(chosen)}
           >
@@ -208,7 +307,9 @@ function ConsolidatedBuilder({ completedRuns, sites }: { completedRuns: RunSumma
           {create.data ? (
             <p className="small">
               {REPORTS.typeLabels.consolidated}:{' '}
-              <a href={reportUrl(create.data.run_ids[0], create.data.report_id)}>{create.data.report_id}</a>
+              <a href={reportUrl(create.data.run_ids[0], create.data.report_id)}>
+                {create.data.report_id}
+              </a>
             </p>
           ) : null}
         </>
@@ -245,34 +346,39 @@ export function Reports() {
 
   return (
     <PageTransition>
-      <div className="page">
-      <header className="page__head">
-        <h1 className="page__title">{REPORTS.title}</h1>
-        <p className="page__lede">{REPORTS.lede}</p>
-      </header>
+      <div className="page page--wide">
+        <header className="page__head">
+          <div>
+            <h1 className="page__title">{REPORTS.title}</h1>
+            <p className="page__lede">{REPORTS.lede}</p>
+          </div>
+        </header>
 
-      <ConsolidatedBuilder completedRuns={completedRuns} sites={siteNames} />
-
-      {runs.isPending ? (
-        <StatePanel title="Loading runs" />
-      ) : completedRuns.length === 0 ? (
-        <StatePanel title="No completed runs">
-          <p>Complete a run to generate reports.</p>
-        </StatePanel>
-      ) : (
-        [...siteNames.entries()].map(([siteId, siteName]) => {
-          const siteRuns = completedRuns.filter((run) => run.site_id === siteId)
-          if (siteRuns.length === 0) return null
-          return (
-            <section key={siteId} className="panel">
-              <h2 className="panel__title">{siteName}</h2>
-              {siteRuns.map((run) => (
-                <RunReports key={run.run_id} run={run} />
-              ))}
-            </section>
-          )
-        })
-      )}
+        <div className="reports-grid">
+          <div className="reports-grid__main">
+            {runs.isPending ? (
+              <StatePanel title="Loading runs" />
+            ) : completedRuns.length === 0 ? (
+              <StatePanel title="No completed runs">
+                <p>Complete a run to generate reports.</p>
+              </StatePanel>
+            ) : (
+              [...siteNames.entries()].map(([siteId, siteName]) => {
+                const siteRuns = completedRuns.filter((run) => run.site_id === siteId)
+                if (siteRuns.length === 0) return null
+                return (
+                  <section key={siteId} className="panel report-site" data-testid="report-site">
+                    <h2 className="panel__title">{siteName}</h2>
+                    <RunTable runs={siteRuns} />
+                  </section>
+                )
+              })
+            )}
+          </div>
+          <aside className="reports-grid__aside">
+            <ConsolidatedBuilder completedRuns={completedRuns} sites={siteNames} />
+          </aside>
+        </div>
       </div>
     </PageTransition>
   )

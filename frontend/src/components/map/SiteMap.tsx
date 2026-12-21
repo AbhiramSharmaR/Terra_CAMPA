@@ -1,3 +1,4 @@
+import { useQueries } from '@tanstack/react-query'
 import maplibregl, {
   type GeoJSONSource,
   type LngLatBoundsLike,
@@ -7,6 +8,7 @@ import maplibregl, {
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { useEffect, useMemo, useRef } from 'react'
 
+import { fetchThumbnailMeta, thumbnailUrl } from '@/api/workspace'
 import { useTheme } from '@/context/ThemeContext'
 import { asBoundaryGeometry, geometryBbox } from '@/lib/boundary'
 import type { SiteSummary } from '@/api/types'
@@ -40,7 +42,7 @@ function featureCollection(sites: SiteSummary[], theme: string) {
         type: 'Feature' as const,
         properties: {
           site_id: site.site_id,
-          site_name: site.site_name,
+          site_name: site.display_name ?? site.site_name,
           color: colors[index % colors.length],
         },
         geometry,
@@ -93,6 +95,17 @@ export function SiteMap({
   const initialBounds = useMemo(() => boundsOf(sites), [sites])
   const hasGeometry = data.features.length > 0
 
+  // Thumbnail metadata for every site, used as image sources beneath the
+  // boundary outlines.
+  const thumbnails = useQueries({
+    queries: sites.map((site) => ({
+      queryKey: ['workspace', 'thumbnail', site.site_id],
+      queryFn: () => fetchThumbnailMeta(site.site_id),
+      staleTime: 5 * 60_000,
+      enabled: hasGeometry,
+    })),
+  })
+
   useEffect(() => {
     const container = containerRef.current
     if (!container || mapRef.current) return undefined
@@ -124,7 +137,31 @@ export function SiteMap({
       map.addControl(new maplibregl.ScaleControl({ maxWidth: 120, unit: 'metric' }), 'bottom-left')
     }
 
+    // Root-cause fix: MapLibre sets `.maplibregl-map { position: relative }`
+    // after our stylesheet, so a single-class absolute rule loses and the map
+    // collapses to zero height.  Enforce the size inline and keep it in sync.
+    const enforceSize = () => {
+      container.style.position = 'absolute'
+      container.style.inset = '0'
+      map.resize()
+    }
+    enforceSize()
+
+    for (const event of ['load', 'idle'] as const) {
+      map.on(event, () => {
+        enforceSize()
+        if (initialBounds) {
+          map.fitBounds(initialBounds, { padding: 36, maxZoom: 13, duration: 0 })
+        }
+      })
+    }
+
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => enforceSize()) : null
+    if (observer) observer.observe(container)
+
     return () => {
+      if (observer) observer.disconnect()
       map.remove()
       mapRef.current = null
     }
@@ -155,7 +192,7 @@ export function SiteMap({
           paint: {
             'line-color': ['get', 'color'],
             'line-width': ['case', ['==', ['get', 'site_id'], selectedId ?? ''], 2.6, 1.4],
-            'line-opacity': 0.2,
+            'line-opacity': 0,
           },
         })
         map.setPaintProperty('campa-fill', 'fill-opacity-transition', { duration: 600, delay: 0 })
@@ -172,6 +209,7 @@ export function SiteMap({
         map.on('mouseleave', 'campa-fill', () => {
           map.getCanvas().style.cursor = ''
         })
+        // Draw-in: fade the outlines in on the next frame.
         requestAnimationFrame(() => {
           if (cancelled || !map.getLayer('campa-fill')) return
           map.setPaintProperty('campa-fill', 'fill-opacity', [
@@ -210,6 +248,64 @@ export function SiteMap({
     }
   }, [data, onSelect, selectedId, theme])
 
+  // Thumbnail image sources beneath the boundaries (drawn in on load).
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return undefined
+    let cancelled = false
+
+    const apply = () => {
+      if (cancelled) return
+      sites.forEach((site, index) => {
+        const meta = thumbnails[index]?.data
+        if (!meta?.available || !meta.corners || meta.corners.length !== 4) return
+        const sourceId = `thumb-${site.site_id}`
+        const layerId = `thumb-layer-${site.site_id}`
+        const [c0, c1, c2, c3] = meta.corners as [
+          [number, number],
+          [number, number],
+          [number, number],
+          [number, number],
+        ]
+        const coordinates: [
+          [number, number],
+          [number, number],
+          [number, number],
+          [number, number],
+        ] = [c0, c1, c2, c3]
+        if (map.getSource(sourceId)) {
+          ;(map.getSource(sourceId) as maplibregl.ImageSource).setCoordinates(coordinates)
+        } else {
+          map.addSource(sourceId, {
+            type: 'image',
+            url: thumbnailUrl(site.site_id),
+            coordinates,
+          })
+          map.addLayer(
+            {
+              id: layerId,
+              type: 'raster',
+              source: sourceId,
+              paint: { 'raster-opacity': 0, 'raster-fade-duration': 0, 'raster-resampling': 'nearest' },
+            },
+            'campa-line',
+          )
+          requestAnimationFrame(() => {
+            if (cancelled || !map.getLayer(layerId)) return
+            map.setPaintProperty(layerId, 'raster-opacity', 0.95)
+          })
+        }
+      })
+    }
+
+    if (map.isStyleLoaded()) apply()
+    else map.once('load', apply)
+
+    return () => {
+      cancelled = true
+    }
+  }, [sites, thumbnails])
+
   const selected = sites.find((site) => site.site_id === selectedId)
 
   useEffect(() => {
@@ -241,7 +337,11 @@ export function SiteMap({
       style={{ height }}
       data-testid="site-map"
     >
-      <div ref={containerRef} className="map-frame__canvas" />
+      <div
+        ref={containerRef}
+        className="map-frame__canvas"
+        style={{ position: 'absolute', inset: 0 }}
+      />
     </div>
   )
 }

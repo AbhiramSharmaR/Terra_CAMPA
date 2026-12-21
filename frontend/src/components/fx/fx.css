@@ -109,3 +109,34 @@
   border: var(--rule-width) solid var(--line);
   border-radius: var(--radius);
 }
+
+/* Global terminal: mounted once behind the app, solid surface on top. */
+.global-terminal {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.global-terminal > .faulty-terminal-container {
+  position: absolute !important;
+  inset: 0;
+  pointer-events: none;
+}
+
+.global-terminal__static {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+}
+
+/* Solid ~94% opaque surface so content reads clearly over the terminal. */
+.surface-solid {
+  position: relative;
+  z-index: 10;
+  background: color-mix(in srgb, var(--bg-raised) 94%, transparent);
+  border: var(--rule-width) solid var(--line);
+  border-radius: var(--radius);
+}

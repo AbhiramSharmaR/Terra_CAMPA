@@ -31,8 +31,10 @@ describe('connection-failure UX', () => {
     expect(screen.getByText('Windows cmd')).toBeInTheDocument()
     expect(screen.getAllByText(/run_api\.py/).length).toBeGreaterThanOrEqual(2)
     expect(screen.getAllByRole('button', { name: 'Try again' })).toHaveLength(1)
-    // The FaultyTerminal backdrop is still present.
-    expect(screen.getByTestId('terminal-fx')).toBeInTheDocument()
+    // The error screen is a calm solid panel; the global terminal lives in
+    // AppShell and is never duplicated per screen.
+    expect(screen.queryByTestId('terminal-fx')).toBeNull()
+    expect(screen.queryByTestId('global-terminal')).toBeNull()
   })
 })
 

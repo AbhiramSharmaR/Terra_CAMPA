@@ -152,14 +152,21 @@ def render_rgb(
     max_side: int = 2048,
     gamma: float = 1.0,
     target_px: int | None = None,
+    resampling: Resampling = Resampling.bilinear,
 ) -> RenderedImage:
-    """Render three bands as an 8-bit RGB image using per-band 2-98% stretch."""
+    """Render three bands as an 8-bit RGB image using per-band 2-98% stretch.
+
+    ``resampling`` controls the warp resampling (nearest-neighbour keeps
+    crisp native pixels; bilinear is the smoother default).
+    """
 
     dst_transform, width, height, bounds = _dst_grid(dataset, max_side, target_px)
     channels = []
     valid_any = None
     for band_index, name in zip(bands, band_names):
-        warped = _warp_band(dataset, band_index, dst_transform, width, height, Resampling.bilinear)
+        warped = _warp_band(
+            dataset, band_index, dst_transform, width, height, resampling
+        )
         valid = np.isfinite(warped)
         valid_any = valid if valid_any is None else (valid_any & valid)
         p2, p98 = band_stretch.get(name, [0.0, 1.0])

@@ -113,6 +113,35 @@
 .full-screen {
   width: 100%;
   min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-5);
+  background: var(--bg);
+}
+
+.boot-screen__panel {
+  width: min(560px, 100%);
+  padding: var(--space-6);
+  background: var(--bg-raised);
+  border: var(--rule-width) solid var(--line);
+  border-radius: var(--radius);
+}
+
+.solid-panel {
+  width: min(620px, 100%);
+  background: var(--bg-raised);
+  border: var(--rule-width) solid var(--line);
+  border-radius: var(--radius);
+}
+
+/* Calm static texture when effects are reduced. */
+[data-effects='reduced'] body {
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--line) 35%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 22px 22px;
 }
 
 .fixture-banner {

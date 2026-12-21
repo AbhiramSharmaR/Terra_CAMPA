@@ -7,6 +7,7 @@ import type {
   CancelResponse,
   HealthResponse,
   JobResponse,
+  MonitoringEntry,
   RunDetailResponse,
   RunSummary,
   SiteDetail,
@@ -90,6 +91,18 @@ export function useSiteRuns(siteId: string | undefined) {
       )
       if (!response.ok || !data) throw new Error(describeError(error))
       return data.runs
+    },
+  })
+}
+
+export function useMonitoring() {
+  return useQuery<MonitoringEntry[]>({
+    queryKey: ['campa', 'monitoring'],
+    refetchInterval: 5_000,
+    queryFn: async () => {
+      const { data, error, response } = await api.GET('/api/v1/monitoring')
+      if (!response.ok || !data) throw new Error(describeError(error))
+      return data
     },
   })
 }

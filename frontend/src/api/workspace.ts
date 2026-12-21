@@ -135,6 +135,9 @@ export type ThumbnailMeta = {
   width?: number | null
   height?: number | null
   caption?: string | null
+  corners?: number[][] | null
+  resolution_m?: number | null
+  coverage_km?: number | null
 }
 
 export type SampleResponse = {

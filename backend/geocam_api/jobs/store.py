@@ -20,7 +20,16 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .models import ArtifactIndex, Job, Run, RunRequest, RunStatus, RunSummary, utc_now
+from .models import (
+    ArtifactIndex,
+    Job,
+    Run,
+    RunRequest,
+    RunStatus,
+    RunSummary,
+    VerdictInfo,
+    utc_now,
+)
 
 
 def _atomic_write_json(path: Path, payload: Any) -> None:
@@ -148,13 +157,13 @@ class RunStore:
             if run is None:
                 continue
             bundle_id: str | None = None
-            verdict: str | None = None
+            bundle_verified: bool | None = None
             for step in run.job.steps:
-                if step.bundle_id:
+                if step.bundle_id and step.stage == "run_audit":
                     bundle_id = step.bundle_id
-                # verdict is captured from run_audit "Verdict:" marker by the
-                # stage adapter; stored on the step's stdout tail is inspected
-                # by callers that need it.  Here we keep summary lightweight.
+                if step.stage == "verify_bundle":
+                    bundle_verified = step.status == "completed"
+            verdict = _read_verdict(run.workspace)
             summaries.append(
                 RunSummary(
                     run_id=run.run_id,
@@ -163,7 +172,8 @@ class RunStore:
                     created_at=run.job.created_at,
                     finished_at=run.job.finished_at,
                     bundle_id=bundle_id,
-                    verdict=verdict,
+                    bundle_verified=bundle_verified,
+                    verdict=verdict.state if verdict else None,
                     is_replay=run.request.mode == "replay",
                     replay_of=run.request.replay_of,
                 )
@@ -230,6 +240,43 @@ class RunStore:
         if all(step.status == "completed" for step in job.steps):
             return "completed"
         return "queued"
+
+
+def _read_verdict(workspace: str) -> VerdictInfo | None:
+    """Read the verdict, preferring the full analysis verdict.json."""
+
+    payload: dict[str, Any] | None = None
+    analysis_root = Path(workspace) / "analysis"
+    if analysis_root.is_dir():
+        for verdict_path in sorted(analysis_root.glob("*/verdict/verdict.json")):
+            try:
+                candidate = json.loads(verdict_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(candidate, dict):
+                payload = candidate
+                break
+    if payload is None:
+        audit_path = Path(workspace) / "audit_result.json"
+        if audit_path.is_file():
+            try:
+                audit = json.loads(audit_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                audit = None
+            if isinstance(audit, dict) and isinstance(audit.get("verdict"), dict):
+                payload = audit["verdict"]
+    if not isinstance(payload, dict):
+        return None
+    confidence = payload.get("confidence")
+    headline = payload.get("headline")
+    if not headline and isinstance(payload.get("reasons"), list) and payload["reasons"]:
+        headline = str(payload["reasons"][0])
+    return VerdictInfo(
+        state=payload.get("state"),
+        confidence=float(confidence) if isinstance(confidence, (int, float)) else None,
+        confidence_label=payload.get("confidence_label"),
+        headline=headline,
+    )
 
 
 def ensure_startup_recovery(store: RunStore) -> int:

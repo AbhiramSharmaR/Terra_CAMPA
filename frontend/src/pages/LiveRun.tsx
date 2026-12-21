@@ -82,11 +82,20 @@ export function LiveRun() {
                 {cancel.isPending ? LIVE_RUN.cancelling : LIVE_RUN.cancelAction}
               </button>
             ) : null}
-            {detailLink ? (
-              <Link className="btn btn--solid" to={detailLink}>
+            {detailLink && status === 'completed' ? (
+              <Link className="btn btn--solid live-open" to={detailLink}>
                 {LIVE_RUN.openDetail}
               </Link>
-            ) : null}
+            ) : (
+              <button
+                type="button"
+                className="btn"
+                disabled
+                title={LIVE_RUN.openWorkspaceHint}
+              >
+                {LIVE_RUN.openDetail}
+              </button>
+            )}
           </div>
         </header>
 

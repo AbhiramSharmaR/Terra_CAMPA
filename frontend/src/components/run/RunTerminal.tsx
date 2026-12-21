@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 
-import FaultyTerminal from '@/components/fx/FaultyTerminal'
+import { StaticParticles } from '@/components/fx/StaticParticles'
+import Particles from '@/components/fx/Particles'
 import '@/components/fx/fx.css'
 import { useEffects } from '@/context/EffectsContext'
 import { useTheme } from '@/context/ThemeContext'
@@ -14,11 +15,14 @@ type Props = {
   emptyText?: string
 }
 
+const FIELD_COLORS = ['#1F3D2B', '#A9B59B', '#B7791F']
+const CANOPY_COLORS = ['#A9B59B', '#4F7A5C', '#B7791F']
+
 /**
  * Real pipeline log console.  The text is streamed verbatim from the pipeline
- * subprocess; the FaultyTerminal effect is only a background and never
- * generates a single visible line.  Falls back to a static panel when effects
- * are disabled or WebGL2 is unavailable.
+ * subprocess; the Particle field is only a calm background and never generates
+ * a single visible line.  Falls back to a static texture when effects are
+ * disabled or WebGL2 is unavailable.
  */
 export function RunTerminal({ lines, paused, label, emptyText }: Props) {
   const { effectsEnabled } = useEffects()
@@ -26,6 +30,7 @@ export function RunTerminal({ lines, paused, label, emptyText }: Props) {
   const webgl2 = useWebGL2()
   const live = effectsEnabled && webgl2
   const scroller = useRef<HTMLPreElement>(null)
+  const colors = theme === 'field' ? FIELD_COLORS : CANOPY_COLORS
 
   useEffect(() => {
     const node = scroller.current
@@ -40,22 +45,28 @@ export function RunTerminal({ lines, paused, label, emptyText }: Props) {
       data-paused={paused ? 'true' : 'false'}
     >
       {live ? (
-        <FaultyTerminal
-          tint="#A9B59B"
-          glyphs="characters"
-          brightness={0.22}
-          curvature={0.06}
-          vignette={0.45}
-          clickEffect="none"
-          mouseStrength={0.1}
-          mouseGlow={0.3}
-          scanlineIntensity={0.15}
-          timeScale={0.18}
-          pause={paused}
+        <Particles
+          particleColors={colors}
+          particleCount={90}
+          particleSpread={10}
+          speed={0.03}
+          particleBaseSize={42}
+          sizeRandomness={0.8}
+          glow={0.25}
+          twinkle={0.15}
+          connections={false}
+          drift="up"
+          driftSpeed={0.4}
+          moveParticlesOnHover={false}
+          clickBurst={false}
+          cameraDistance={22}
+          opacity={0.4}
           lightMode={theme === 'field'}
+          paused={paused}
+          intro={false}
         />
       ) : (
-        <div className="run-terminal__static" aria-hidden="true" />
+        <StaticParticles colors={colors} />
       )}
       <pre className="run-terminal__log" ref={scroller} aria-label={label} tabIndex={0}>
         {lines.length === 0 ? (

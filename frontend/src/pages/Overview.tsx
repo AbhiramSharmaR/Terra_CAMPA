@@ -1,17 +1,18 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 
-import type { SiteSummary } from '@/api/types'
-import { GradeBadge } from '@/components/common/GradeBadge'
+import type { RunSummary, SiteSummary } from '@/api/types'
+import { thumbnailUrl } from '@/api/workspace'
 import { PageTransition } from '@/components/common/PageTransition'
 import { SourceValue } from '@/components/common/SourceValue'
 import { StatePanel } from '@/components/common/StatePanel'
 import { GridDistortionFX } from '@/components/fx/GridDistortionFX'
-import { ParticlesFX } from '@/components/fx/ParticlesFX'
 import { SiteMapLazy as SiteMap } from '@/components/map/SiteMapLazy'
+import { ExamplePlotChip } from '@/components/site/ExamplePlotChip'
 import { ReadinessChecklist } from '@/components/site/ReadinessChecklist'
 import { DISCLAIMER, OVERVIEW, RUNS, RUN_STATUS, SATELLITE_EVIDENCE_EMPTY } from '@/copy'
 import { useRuns, useSite, useSites } from '@/hooks/useCampa'
+import { useThumbnail } from '@/hooks/useWorkspace'
 import { formatDateRange, formatDateTime } from '@/lib/format'
 
 function SiteSummaryCard({
@@ -21,16 +22,21 @@ function SiteSummaryCard({
   onActivate,
 }: {
   site: SiteSummary
-  latestRun?: import('@/api/types').RunSummary
+  latestRun?: RunSummary
   active: boolean
   onActivate: (siteId: string | null) => void
 }) {
   const period = site.cache_date_range ?? site.satellite_period
   const periodLabel = formatDateRange(period)
+  const isExample = site.site_kind === 'example'
+  const displayName = site.display_name ?? site.site_name
+  const thumbnail = useThumbnail(site.site_id)
+  const meta = thumbnail.data
 
   return (
     <article
       className="site-summary"
+      data-site-kind={site.site_kind}
       onMouseEnter={() => onActivate(site.site_id)}
       onMouseLeave={() => onActivate(null)}
       onFocus={() => onActivate(site.site_id)}
@@ -38,27 +44,43 @@ function SiteSummaryCard({
     >
       <GridDistortionFX
         geometry={site.boundary_geometry}
+        imageSrc={meta?.available ? thumbnailUrl(site.site_id) : undefined}
         active={active}
         className="site-summary__fx"
-        label={`Boundary outline for ${site.site_name}`}
+        label={`Boundary outline for ${displayName}`}
         caption={
-          <>
-            <span>Boundary outline</span>
-            <span>{periodLabel ?? 'Period not recorded'}</span>
-            <span>Source: site record</span>
-          </>
+          meta?.available ? (
+            <>
+              <span>{meta.resolution_m ? `${meta.resolution_m} m pixels` : 'Prepared cache'}</span>
+              <span>{meta.coverage_km ? `${meta.coverage_km} km across` : meta.date}</span>
+            </>
+          ) : (
+            <>
+              <span>Boundary outline</span>
+              <span>{periodLabel ?? 'Period not recorded'}</span>
+              <span>Source: site record</span>
+            </>
+          )
         }
       />
       <div className="site-summary__body">
-        <p className="eyebrow mono">{site.site_id}</p>
+        {isExample ? (
+          <ExamplePlotChip />
+        ) : (
+          <p className="eyebrow mono">{site.site_id}</p>
+        )}
         <h3 className="site-summary__name">
-          <Link to={`/sites/${site.site_id}`}>{site.site_name}</Link>
+          <Link to={`/sites/${site.site_id}`}>{displayName}</Link>
         </h3>
         <dl className="site-summary__facts">
           <div>
             <dt>Official status</dt>
             <dd>
-              <SourceValue value={site.progress_status?.status} />
+              {isExample ? (
+                <span className="muted">Demonstration plot</span>
+              ) : (
+                <SourceValue value={site.progress_status?.status} />
+              )}
             </dd>
           </div>
           <div>
@@ -78,7 +100,13 @@ function SiteSummaryCard({
           <div>
             <dt>Readiness</dt>
             <dd>
-              <GradeBadge grade={site.readiness_grade} />
+              {isExample ? (
+                <span className="muted">Coverage only</span>
+              ) : (
+                <span className={`badge badge--${site.readiness_grade}`}>
+                  {site.readiness_grade}
+                </span>
+              )}
             </dd>
           </div>
         </dl>
@@ -100,20 +128,18 @@ export function Overview() {
     : (sites[0]?.site_id ?? null)
   const activeSite = sites.find((site) => site.site_id === activeId) ?? null
   const detail = useSite(activeId ?? undefined)
+  const activeThumbnail = useThumbnail(activeId ?? undefined)
 
   return (
     <PageTransition>
       <div className="page">
-        <section className="overview-band" aria-labelledby="overview-title">
-          <ParticlesFX height={260} className="overview-band__fx" />
-          <div className="overview-band__panel">
+        <header className="page__head">
+          <div>
             <p className="eyebrow">CAMPA site monitoring</p>
-            <h1 id="overview-title" className="page__title">
-              {OVERVIEW.title}
-            </h1>
+            <h1 className="page__title">{OVERVIEW.title}</h1>
             <p className="page__lede">{OVERVIEW.lede}</p>
           </div>
-        </section>
+        </header>
 
         {sites.length === 0 ? (
           <section className="section">
@@ -153,12 +179,51 @@ export function Overview() {
                 <aside className="overview-map__side panel panel--raised" aria-live="polite">
                   {activeSite ? (
                     <>
-                      <p className="eyebrow mono">{activeSite.site_id}</p>
-                      <h3 className="overview-map__name">{activeSite.site_name}</h3>
-                      <ReadinessChecklist
-                        readiness={detail.data?.readiness}
-                        loading={detail.isPending}
-                      />
+                      {activeSite.site_kind === 'example' ? (
+                        <ExamplePlotChip />
+                      ) : (
+                        <p className="eyebrow mono">{activeSite.site_id}</p>
+                      )}
+                      <h3 className="overview-map__name">
+                        {activeSite.display_name ?? activeSite.site_name}
+                      </h3>
+                      {activeThumbnail.data?.available && activeId ? (
+                        <figure className="overview-map__inset">
+                          <img
+                            src={thumbnailUrl(activeId)}
+                            alt={`Prepared cache thumbnail for ${activeSite.display_name ?? activeSite.site_name}`}
+                          />
+                          <figcaption>
+                            {activeThumbnail.data.resolution_m ?? 10} m pixels
+                            {activeThumbnail.data.coverage_km
+                              ? ` · ${activeThumbnail.data.coverage_km} km across`
+                              : ''}
+                          </figcaption>
+                        </figure>
+                      ) : null}
+                      {activeSite.site_kind === 'example' && activeSite.example ? (
+                        <ul className="checklist">
+                          {(activeSite.example.readiness_checks ?? []).map((check) => (
+                            <li
+                              key={check.key}
+                              className="checklist__item"
+                              data-passed={check.passed}
+                            >
+                              <span className="checklist__mark">
+                                {check.passed ? 'Met' : 'Not met'}
+                              </span>
+                              <span className="checklist__text">
+                                <span className="checklist__label">{check.label}</span>
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <ReadinessChecklist
+                          readiness={detail.data?.readiness}
+                          loading={detail.isPending}
+                        />
+                      )}
                     </>
                   ) : null}
                 </aside>

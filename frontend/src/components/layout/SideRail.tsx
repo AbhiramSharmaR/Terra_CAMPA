@@ -23,7 +23,6 @@ export function SideRail() {
                 }
               >
                 <span>{item.label}</span>
-                {item.phase ? <span className="rail__phase">Phase {item.phase}</span> : null}
               </NavLink>
             </li>
           ))}

@@ -4,17 +4,21 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
 
 const STORAGE_KEY = 'geocam.reduce-effects'
 
-function storedPreference(): boolean {
+function storedPreference(): boolean | null {
   try {
-    return window.localStorage.getItem(STORAGE_KEY) === 'true'
+    const value = window.localStorage.getItem(STORAGE_KEY)
+    if (value === 'true') return true
+    if (value === 'false') return false
+    return null
   } catch {
-    return false
+    return null
   }
 }
 
@@ -30,20 +34,32 @@ type EffectsContextValue = {
   setReduceEffects: (value: boolean) => void
   systemReducedMotion: boolean
   effectsEnabled: boolean
+  showEffectsAnyway: boolean
 }
 
 const EffectsContext = createContext<EffectsContextValue | null>(null)
 
+/**
+ * Effects default ON.  When the OS asks for reduced motion, effects are off
+ * unless the visitor uses the persisted "Show effects anyway" override.
+ */
 export function EffectsProvider({ children }: { children: ReactNode }) {
-  const [reduceEffects, setReduceState] = useState<boolean>(() => storedPreference())
-  const [systemReducedMotion, setSystemReduced] = useState<boolean>(() =>
-    prefersReducedMotion(),
+  const systemAtMount = prefersReducedMotion()
+  const storedAtMount = storedPreference()
+  const [systemReducedMotion, setSystemReduced] = useState<boolean>(systemAtMount)
+  const [reduceEffects, setReduceState] = useState<boolean>(() =>
+    storedAtMount !== null ? storedAtMount : systemAtMount,
   )
+  // A stored choice always wins over later OS changes.
+  const hasStoredRef = useRef(storedAtMount !== null)
 
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return undefined
     const query = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const update = () => setSystemReduced(query.matches)
+    const update = () => {
+      setSystemReduced(query.matches)
+      if (!hasStoredRef.current) setReduceState(query.matches)
+    }
     update()
     if (typeof query.addEventListener === 'function') {
       query.addEventListener('change', update)
@@ -53,6 +69,7 @@ export function EffectsProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const setReduceEffects = useCallback((value: boolean) => {
+    hasStoredRef.current = true
     setReduceState(value)
     try {
       window.localStorage.setItem(STORAGE_KEY, value ? 'true' : 'false')
@@ -61,14 +78,24 @@ export function EffectsProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  const effectsEnabled = !reduceEffects
+
+  // Mark the document so CSS can render a calm static texture under reduce.
+  useEffect(() => {
+    const root = document.documentElement
+    if (reduceEffects) root.setAttribute('data-effects', 'reduced')
+    else root.removeAttribute('data-effects')
+  }, [reduceEffects])
+
   const value = useMemo<EffectsContextValue>(
     () => ({
       reduceEffects,
       setReduceEffects,
       systemReducedMotion,
-      effectsEnabled: !reduceEffects && !systemReducedMotion,
+      effectsEnabled,
+      showEffectsAnyway: systemReducedMotion && !reduceEffects,
     }),
-    [reduceEffects, setReduceEffects, systemReducedMotion],
+    [reduceEffects, setReduceEffects, systemReducedMotion, effectsEnabled],
   )
 
   return <EffectsContext.Provider value={value}>{children}</EffectsContext.Provider>

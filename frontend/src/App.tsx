@@ -3,7 +3,6 @@ import { Route, Routes } from 'react-router-dom'
 
 import { AppShell } from '@/components/layout/AppShell'
 import { NotFoundScreen } from '@/components/layout/NotFoundScreen'
-import { NAV_ITEMS } from '@/copy'
 import { DevFx } from '@/pages/DevFx'
 import { DevStates } from '@/pages/DevStates'
 import { LiveRun } from '@/pages/LiveRun'
@@ -14,9 +13,9 @@ import { Reports } from '@/pages/Reports'
 import { RunAnalysis } from '@/pages/RunAnalysis'
 import { RunAnalysisIndex } from '@/pages/RunAnalysisIndex'
 import { RunDetail } from '@/pages/RunDetail'
+import { SiteMonitoring } from '@/pages/SiteMonitoring'
 import { SiteProfile } from '@/pages/SiteProfile'
 import { Sites } from '@/pages/Sites'
-import { Unbuilt } from '@/pages/Unbuilt'
 
 // MapLibre and the monitoring workspace are code-split into a lazy route chunk.
 const Workspace = lazy(() =>
@@ -41,12 +40,6 @@ function WorkspaceRoute() {
   )
 }
 
-function navItem(label: string) {
-  const item = NAV_ITEMS.find((entry) => entry.label === label)
-  if (!item) throw new Error(`Unknown navigation item: ${label}`)
-  return item
-}
-
 export function App() {
   return (
     <Routes>
@@ -61,7 +54,7 @@ export function App() {
         <Route path="runs/:runId/detail" element={<RunDetail />} />
         <Route path="runs/:runId/live" element={<LiveRun />} />
         <Route path="runs/:runId/provenance" element={<Provenance />} />
-        <Route path="monitoring" element={<Unbuilt item={navItem('Site Monitoring')} />} />
+        <Route path="monitoring" element={<SiteMonitoring />} />
         <Route path="run-analysis" element={<RunAnalysisIndex />} />
         <Route path="reports" element={<Reports />} />
         <Route path="provenance" element={<Provenance />} />

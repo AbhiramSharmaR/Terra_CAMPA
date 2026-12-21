@@ -24,8 +24,7 @@ export const NAV_ITEMS: NavItem[] = [
   {
     to: '/monitoring',
     label: 'Site Monitoring',
-    phase: 3,
-    description: 'Map-first analysis workspace with imagery, NDVI timeline and spatial evidence.',
+    description: 'Latest verified run per site: assessment, field verification and recent activity.',
   },
   {
     to: '/run-analysis',
@@ -74,7 +73,37 @@ export const SITES = {
   lede: 'The registered site catalogue. Every value is read from the source record; missing fields are labelled explicitly.',
   catalogueTitle: 'Catalogue',
   openProfile: 'Open site profile',
+  startAnalysis: 'Start analysis',
   empty: 'No registered sites yet.',
+}
+
+export const EXAMPLE = {
+  chip: 'Example plot',
+  aboutTitle: 'About this data',
+  aboutBody:
+    'This is a demonstration plot bundled with GeoCAM. It is not an official CAMPA record; only boundary, cache and coverage readiness are shown.',
+  campaLine: 'CAMPA record',
+  campaCollapsed: 'No CAMPA administrative record — this is a demonstration plot.',
+  imageryWindow: 'Imagery window',
+  scenesS2: 'Sentinel-2 scenes',
+  scenesS1: 'Sentinel-1 scenes',
+  rainfall: 'Rainfall months',
+  grid: 'Cached grid',
+}
+
+export const MONITORING = {
+  title: 'Site Monitoring',
+  lede: 'One card per site with its latest completed, bundle-verified run, the assessment verdict and a rainfall-free activity sparkline.',
+  empty: 'No verified runs yet. Start an analysis to populate monitoring.',
+  noRun: 'No verified run yet',
+  startAnalysis: 'Start analysis',
+  openWorkspace: 'Open workspace',
+  latestRun: 'Latest verified run',
+  assessment: 'Assessment',
+  fieldVerification: 'Field verification',
+  recentActivity: 'Recent activity',
+  trend: 'Verdict history',
+  noTrend: 'No history yet',
 }
 
 export const SITE_PROFILE = {
@@ -134,6 +163,7 @@ export const SETTINGS = {
   canopy: 'Canopy',
   system: 'Match system',
   reduceEffects: 'Reduce effects',
+  showEffectsAnyway: 'Show effects anyway',
   reduceEffectsHint: 'Disables animated backgrounds and honours your system reduced-motion setting.',
 }
 
@@ -195,6 +225,7 @@ export const LIVE_RUN = {
   waiting: 'Waiting for output…',
   finishedNote: 'The run has finished; the console is paused.',
   openDetail: 'Open workspace',
+  openWorkspaceHint: 'The workspace opens when the run completes.',
   backToSite: 'Back to site',
 }
 

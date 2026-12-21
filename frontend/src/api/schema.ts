@@ -147,6 +147,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/monitoring": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Monitoring
+         * @description Latest completed+verified run per site for the Site Monitoring hub.
+         *
+         *     A run qualifies when its rollup status is ``completed`` and it has a
+         *     completed ``verify_bundle`` step (``bundle_verified``).  The latest such
+         *     run per site wins, ordered by ``finished_at`` then ``created_at``.
+         */
+        get: operations["list_monitoring_api_v1_monitoring_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs/{run_id}": {
         parameters: {
             query?: never;
@@ -856,6 +880,33 @@ export interface components {
             /** Cache Key */
             cache_key?: string | null;
         };
+        /**
+         * ExampleSiteFacts
+         * @description Presentation facts for a demonstration plot (never a CAMPA record).
+         */
+        ExampleSiteFacts: {
+            /** Plot Label */
+            plot_label: string;
+            imagery_window?: components["schemas"]["SatellitePeriod"] | null;
+            /** Sentinel2 Scenes */
+            sentinel2_scenes?: number | null;
+            /** Sentinel1 Scenes */
+            sentinel1_scenes?: number | null;
+            /** Rainfall Months */
+            rainfall_months?: number | null;
+            /** Grid Width */
+            grid_width?: number | null;
+            /** Grid Height */
+            grid_height?: number | null;
+            /** Resolution M */
+            resolution_m?: number | null;
+            /** Coverage Km */
+            coverage_km?: number | null;
+            /** Cache Key */
+            cache_key?: string | null;
+            /** Readiness Checks */
+            readiness_checks?: components["schemas"]["ReadinessCheck"][];
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1042,6 +1093,39 @@ export interface components {
             offset: number;
             /** More Available */
             more_available: boolean;
+        };
+        /**
+         * MonitoringEntry
+         * @description Latest completed+verified run for a site, used by Site Monitoring.
+         */
+        MonitoringEntry: {
+            /** Site Id */
+            site_id: string;
+            /** Display Name */
+            display_name?: string | null;
+            /**
+             * Site Kind
+             * @default campa
+             * @enum {string}
+             */
+            site_kind: "campa" | "example";
+            /** Run Id */
+            run_id: string;
+            /** Status */
+            status: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Bundle Id */
+            bundle_id?: string | null;
+            /** Bundle Verified */
+            bundle_verified?: boolean | null;
+            /** Verdict */
+            verdict?: string | null;
         };
         /**
          * PipelineStepInfo
@@ -1238,6 +1322,8 @@ export interface components {
             finished_at?: string | null;
             /** Bundle Id */
             bundle_id?: string | null;
+            /** Bundle Verified */
+            bundle_verified?: boolean | null;
             /** Verdict */
             verdict?: string | null;
             /**
@@ -1312,6 +1398,19 @@ export interface components {
              * @default false
              */
             is_fixture: boolean;
+            /**
+             * Site Kind
+             * @default campa
+             * @enum {string}
+             */
+            site_kind: "campa" | "example";
+            /** Display Name */
+            display_name?: string | null;
+            /** Display Subtitle */
+            display_subtitle?: string | null;
+            /** Accent Color */
+            accent_color?: string | null;
+            example?: components["schemas"]["ExampleSiteFacts"] | null;
             validation: components["schemas"]["ValidationSummary"];
         };
         /**
@@ -1425,6 +1524,23 @@ export interface components {
              * @default false
              */
             is_fixture: boolean;
+            /**
+             * Site Kind
+             * @default campa
+             * @enum {string}
+             */
+            site_kind: "campa" | "example";
+            /** Display Name */
+            display_name?: string | null;
+            /** Display Subtitle */
+            display_subtitle?: string | null;
+            /** Accent Color */
+            accent_color?: string | null;
+            /** Cache Path */
+            cache_path?: string | null;
+            /** Cache Key */
+            cache_key?: string | null;
+            example?: components["schemas"]["ExampleSiteFacts"] | null;
         };
         /**
          * StepResult
@@ -1511,6 +1627,12 @@ export interface components {
             height?: number | null;
             /** Caption */
             caption?: string | null;
+            /** Corners */
+            corners?: number[][] | null;
+            /** Resolution M */
+            resolution_m?: number | null;
+            /** Coverage Km */
+            coverage_km?: number | null;
         };
         /** TimeseriesColumn */
         TimeseriesColumn: {
@@ -1868,6 +1990,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunListResponse"];
+                };
+            };
+        };
+    };
+    list_monitoring_api_v1_monitoring_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringEntry"][];
                 };
             };
         };

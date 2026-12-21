@@ -12,6 +12,7 @@ export const REPORTS = {
   open: 'Open',
   download: 'Download',
   view: 'View in app',
+  closeDrawer: 'Close',
   copyHash: 'Copy hash',
   copied: 'Copied',
   empty: 'No reports have been generated for this run yet.',

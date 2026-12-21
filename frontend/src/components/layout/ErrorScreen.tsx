@@ -1,7 +1,6 @@
 import { useState } from 'react'
 
 import { API_BASE } from '@/api/client'
-import { FaultyTerminalFX } from '@/components/fx/FaultyTerminalFX'
 import { APP_NAME, ERROR } from '@/copy'
 
 type Props = {
@@ -54,34 +53,32 @@ export function ErrorScreen({ message, onRetry }: Props) {
   const tried = API_BASE || `${window.location.origin}/api/v1`
   return (
     <div className="full-screen" data-testid="error-screen">
-      <FaultyTerminalFX height="100vh">
-        <div className="fx-terminal__panel">
-          <p className="eyebrow">{APP_NAME}</p>
-          <h1 className="state-panel__title">{ERROR.title}</h1>
-          <p className="state-panel__body">{ERROR.body}</p>
-          <p className="mono state-panel__detail" data-testid="error-url">
-            API URL tried: {tried}
-          </p>
-          {message ? <p className="mono state-panel__detail">{message}</p> : null}
-          <p className="state-panel__body">
-            Start the API from the repository root in either shell, then retry:
-          </p>
-          <div className="error-commands">
-            {COMMANDS.map((entry) => (
-              <CommandBlock key={entry.label} label={entry.label} command={entry.command} />
-            ))}
-          </div>
-          <div className="state-panel__actions">
-            <button
-              type="button"
-              className="btn btn--solid"
-              onClick={onRetry ?? (() => window.location.reload())}
-            >
-              {ERROR.action}
-            </button>
-          </div>
+      <div className="state-panel solid-panel">
+        <p className="eyebrow">{APP_NAME}</p>
+        <h1 className="state-panel__title">{ERROR.title}</h1>
+        <p className="state-panel__body">{ERROR.body}</p>
+        <p className="mono state-panel__detail" data-testid="error-url">
+          API URL tried: {tried}
+        </p>
+        {message ? <p className="mono state-panel__detail">{message}</p> : null}
+        <p className="state-panel__body">
+          Start the API from the repository root in either shell, then retry:
+        </p>
+        <div className="error-commands">
+          {COMMANDS.map((entry) => (
+            <CommandBlock key={entry.label} label={entry.label} command={entry.command} />
+          ))}
         </div>
-      </FaultyTerminalFX>
+        <div className="state-panel__actions">
+          <button
+            type="button"
+            className="btn btn--solid"
+            onClick={onRetry ?? (() => window.location.reload())}
+          >
+            {ERROR.action}
+          </button>
+        </div>
+      </div>
     </div>
   )
 }

@@ -64,7 +64,12 @@ from .jobs.models import (
     utc_now,
 )
 from .jobs.ulid import ulid as generate_ulid
-from .models import HealthResponse, SiteDetail, SiteSummary
+from .models import (
+    HealthResponse,
+    MonitoringEntry,
+    SiteDetail,
+    SiteSummary,
+)
 from .previews import (
     build_candidates,
     build_charts,
@@ -301,6 +306,7 @@ def site_thumbnail(site_id: str, request: Request) -> Response:
         source_dir=source_dir,
         cache_root=_cache_root(request),
         bbox_lonlat=list(bbox) if bbox else None,
+        accent_color=bundle.accent_color if bundle else None,
     )
     if png is None:
         raise HTTPException(status_code=404, detail=meta.reason or "thumbnail unavailable")
@@ -573,6 +579,63 @@ def list_site_runs(site_id: str, request: Request) -> RunListResponse:
 @router.get("/runs", response_model=RunListResponse, tags=["runs"])
 def list_runs(request: Request) -> RunListResponse:
     return RunListResponse(runs=_store(request).list())
+
+
+@router.get(
+    "/monitoring", response_model=list[MonitoringEntry], tags=["monitoring"]
+)
+def list_monitoring(request: Request) -> list[MonitoringEntry]:
+    """Latest completed+verified run per site for the Site Monitoring hub.
+
+    A run qualifies when its rollup status is ``completed`` and it has a
+    completed ``verify_bundle`` step (``bundle_verified``).  The latest such
+    run per site wins, ordered by ``finished_at`` then ``created_at``.
+    """
+    best: dict[str, RunSummary] = {}
+    for summary in _store(request).list():
+        if summary.status != "completed":
+            continue
+        if summary.bundle_verified is not True:
+            continue
+        current = best.get(summary.site_id)
+        if current is None:
+            best[summary.site_id] = summary
+            continue
+        current_key = (
+            current.finished_at or current.created_at,
+            current.created_at,
+        )
+        new_key = (
+            summary.finished_at or summary.created_at,
+            summary.created_at,
+        )
+        if new_key > current_key:
+            best[summary.site_id] = summary
+
+    registry = _registry(request)
+    entries: list[MonitoringEntry] = []
+    for site_id, summary in sorted(best.items()):
+        bundle = registry.load(site_id)
+        display_name = None
+        site_kind = "campa"
+        if bundle is not None:
+            display_name = bundle.display_name or bundle.site_name
+            site_kind = bundle.site_kind
+        entries.append(
+            MonitoringEntry(
+                site_id=site_id,
+                display_name=display_name,
+                site_kind=site_kind,
+                run_id=summary.run_id,
+                status=summary.status,
+                created_at=summary.created_at,
+                finished_at=summary.finished_at,
+                bundle_id=summary.bundle_id,
+                bundle_verified=summary.bundle_verified,
+                verdict=summary.verdict,
+            )
+        )
+    return entries
 
 
 @router.get("/jobs/{run_id}", response_model=JobResponse, tags=["jobs"])
