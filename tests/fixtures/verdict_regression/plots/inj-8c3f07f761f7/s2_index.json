@@ -1,0 +1,77 @@
+{
+  "schema_version": "1.0",
+  "grid_ref": "../grid.json",
+  "bands": [
+    "B02",
+    "B03",
+    "B04",
+    "B08",
+    "B11",
+    "B12"
+  ],
+  "storage": "uint16 surface reflectance x 10000, nodata 0, invalid pixels (SCL-masked) = 0, valid pixels clipped to >= 1",
+  "scl_valid_classes": [
+    4,
+    5,
+    6
+  ],
+  "search": {
+    "start": "2022-01-01",
+    "end": "2023-04-30",
+    "cloud_cover_max": 40.0,
+    "max_scenes": null,
+    "scenes_discovered": 3,
+    "scenes_after_cloud_filter": 3,
+    "duplicate_scenes_discarded": 23,
+    "unique_scenes_retained": 3,
+    "scenes_after_max_scenes": 3,
+    "discarded_scenes": []
+  },
+  "scenes": [
+    {
+      "scene_id": "S2B_MSIL2A_20220222T050819_R019_T43PGQ_20220228T114052",
+      "datetime_utc": "2022-02-22T05:08:19.024000Z",
+      "platform": "sentinel-2b",
+      "mgrs_tile": "43PGQ",
+      "cloud_cover_scene": 15.425555,
+      "processing_baseline": "04.00",
+      "offset_dn": 1000,
+      "offset_source": "fallback",
+      "file": "S2B_MSIL2A_20220222T050819_R019_T43PGQ_20220228T114052.tif",
+      "valid_fraction_region": 0.32413737936486275,
+      "valid_fraction_plot": 1.0,
+      "skipped": false,
+      "skip_reason": null
+    },
+    {
+      "scene_id": "S2B_MSIL2A_20220403T050649_R019_T43PGQ_20220403T183536",
+      "datetime_utc": "2022-04-03T05:06:49.024000Z",
+      "platform": "sentinel-2b",
+      "mgrs_tile": "43PGQ",
+      "cloud_cover_scene": 11.967248,
+      "processing_baseline": "04.00",
+      "offset_dn": 1000,
+      "offset_source": "fallback",
+      "file": "S2B_MSIL2A_20220403T050649_R019_T43PGQ_20220403T183536.tif",
+      "valid_fraction_region": 0.602119319973085,
+      "valid_fraction_plot": 1.0,
+      "skipped": false,
+      "skip_reason": null
+    },
+    {
+      "scene_id": "S2A_MSIL2A_20230314T050651_R019_T43PGQ_20240820T165549",
+      "datetime_utc": "2023-03-14T05:06:51.024000Z",
+      "platform": "sentinel-2a",
+      "mgrs_tile": "43PGQ",
+      "cloud_cover_scene": 0.021179,
+      "processing_baseline": "05.10",
+      "offset_dn": 1000,
+      "offset_source": "fallback",
+      "file": "S2A_MSIL2A_20230314T050651_R019_T43PGQ_20240820T165549.tif",
+      "valid_fraction_region": 0.9936006324080915,
+      "valid_fraction_plot": 1.0,
+      "skipped": false,
+      "skip_reason": null
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0",
+  "plot_id": "example",
+  "name": "Synthetic pipeline smoke-test plot",
+  "boundary": {
+    "path": "boundary.geojson"
+  },
+  "plantation_start_date": "2022-07-01",
+  "audit_end_date": "2023-04-30",
+  "reported_area_ha": 4.0,
+  "synthetic": true,
+  "source_note": "Synthetic 200 m x 200 m square near Bengaluru; no real planting. Used only to smoke-test the Phase 1 pipeline.",
+  "expected_verdict": null,
+  "metadata": {
+    "purpose": "pipeline smoke test"
+  }
+}

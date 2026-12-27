@@ -1,0 +1,160 @@
+{
+  "schema_version": "1.0",
+  "description": "Expected verdict fields captured from the full on-disk example and injected demo plots. plots/ holds trimmed copies (2 baseline + 1 post-planting S2 scene, S1 omitted); base_cache/ holds shared base scenes and injected pixel deltas are stored as small npz files.",
+  "expected": {
+    "example": {
+      "state": "needs_field_verification",
+      "confidence": null,
+      "reasons": [
+        "only 1 complete post-planting season(s); at least 2 are required"
+      ]
+    },
+    "inj-378d6a6f9780": {
+      "state": "needs_field_verification",
+      "confidence": null,
+      "reasons": [
+        "only 1 complete post-planting season(s); at least 2 are required"
+      ]
+    },
+    "inj-488fb02f6838": {
+      "state": "needs_field_verification",
+      "confidence": null,
+      "reasons": [
+        "only 1 complete post-planting season(s); at least 2 are required"
+      ]
+    },
+    "inj-5beb344f2289": {
+      "state": "needs_field_verification",
+      "confidence": null,
+      "reasons": [
+        "only 1 complete post-planting season(s); at least 2 are required"
+      ]
+    },
+    "inj-8c3f07f761f7": {
+      "state": "needs_field_verification",
+      "confidence": null,
+      "reasons": [
+        "only 1 complete post-planting season(s); at least 2 are required"
+      ]
+    },
+    "inj-e8faff5b7adb": {
+      "state": "needs_field_verification",
+      "confidence": null,
+      "reasons": [
+        "only 1 complete post-planting season(s); at least 2 are required"
+      ]
+    },
+    "inj-f48f52ee2029": {
+      "state": "needs_field_verification",
+      "confidence": null,
+      "reasons": [
+        "only 1 complete post-planting season(s); at least 2 are required"
+      ]
+    },
+    "inj-fb79f2c566c6": {
+      "state": "needs_field_verification",
+      "confidence": null,
+      "reasons": [
+        "only 1 complete post-planting season(s); at least 2 are required"
+      ]
+    }
+  },
+  "fixtures": {
+    "example": {
+      "plot_id": "example",
+      "source": "data/audit/example",
+      "base_scenes": [
+        "S2B_MSIL2A_20220222T050819_R019_T43PGQ_20220228T114052.tif",
+        "S2B_MSIL2A_20220403T050649_R019_T43PGQ_20220403T183536.tif"
+      ],
+      "post_scene": "S2A_MSIL2A_20230103T051221_R019_T43PGQ_20240807T084203.tif",
+      "has_delta": false,
+      "scenario": "example",
+      "has_injection_truth": false
+    },
+    "inj-378d6a6f9780": {
+      "plot_id": "inj-378d6a6f9780",
+      "source": "data/audit/demo/inj-378d6a6f9780",
+      "base_scenes": [
+        "S2B_MSIL2A_20220222T050819_R019_T43PGQ_20220228T114052.tif",
+        "S2B_MSIL2A_20220403T050649_R019_T43PGQ_20220403T183536.tif"
+      ],
+      "post_scene": "S2A_MSIL2A_20230103T051221_R019_T43PGQ_20240807T084203.tif",
+      "has_delta": false,
+      "scenario": "null",
+      "has_injection_truth": true
+    },
+    "inj-488fb02f6838": {
+      "plot_id": "inj-488fb02f6838",
+      "source": "data/audit/demo/inj-488fb02f6838",
+      "base_scenes": [
+        "S2B_MSIL2A_20220222T050819_R019_T43PGQ_20220228T114052.tif",
+        "S2B_MSIL2A_20220403T050649_R019_T43PGQ_20220403T183536.tif"
+      ],
+      "post_scene": "S2A_MSIL2A_20230403T050651_R019_T43PGQ_20240826T223215.tif",
+      "has_delta": true,
+      "scenario": "step_loss",
+      "has_injection_truth": true
+    },
+    "inj-5beb344f2289": {
+      "plot_id": "inj-5beb344f2289",
+      "source": "data/audit/demo/inj-5beb344f2289",
+      "base_scenes": [
+        "S2B_MSIL2A_20220222T050819_R019_T43PGQ_20220228T114052.tif",
+        "S2B_MSIL2A_20220403T050649_R019_T43PGQ_20220403T183536.tif"
+      ],
+      "post_scene": "S2A_MSIL2A_20230403T050651_R019_T43PGQ_20240826T223215.tif",
+      "has_delta": true,
+      "scenario": "step_loss",
+      "has_injection_truth": true
+    },
+    "inj-8c3f07f761f7": {
+      "plot_id": "inj-8c3f07f761f7",
+      "source": "data/audit/demo/inj-8c3f07f761f7",
+      "base_scenes": [
+        "S2B_MSIL2A_20220222T050819_R019_T43PGQ_20220228T114052.tif",
+        "S2B_MSIL2A_20220403T050649_R019_T43PGQ_20220403T183536.tif"
+      ],
+      "post_scene": "S2A_MSIL2A_20230314T050651_R019_T43PGQ_20240820T165549.tif",
+      "has_delta": true,
+      "scenario": "transient_dip",
+      "has_injection_truth": true
+    },
+    "inj-e8faff5b7adb": {
+      "plot_id": "inj-e8faff5b7adb",
+      "source": "data/audit/demo/inj-e8faff5b7adb",
+      "base_scenes": [
+        "S2B_MSIL2A_20220222T050819_R019_T43PGQ_20220228T114052.tif",
+        "S2B_MSIL2A_20220403T050649_R019_T43PGQ_20220403T183536.tif"
+      ],
+      "post_scene": "S2A_MSIL2A_20230403T050651_R019_T43PGQ_20240826T223215.tif",
+      "has_delta": true,
+      "scenario": "encroach_patch",
+      "has_injection_truth": true
+    },
+    "inj-f48f52ee2029": {
+      "plot_id": "inj-f48f52ee2029",
+      "source": "data/audit/demo/inj-f48f52ee2029",
+      "base_scenes": [
+        "S2B_MSIL2A_20220222T050819_R019_T43PGQ_20220228T114052.tif",
+        "S2B_MSIL2A_20220403T050649_R019_T43PGQ_20220403T183536.tif"
+      ],
+      "post_scene": "S2A_MSIL2A_20230103T051221_R019_T43PGQ_20240807T084203.tif",
+      "has_delta": true,
+      "scenario": "greening",
+      "has_injection_truth": true
+    },
+    "inj-fb79f2c566c6": {
+      "plot_id": "inj-fb79f2c566c6",
+      "source": "data/audit/demo/inj-fb79f2c566c6",
+      "base_scenes": [
+        "S2B_MSIL2A_20220222T050819_R019_T43PGQ_20220228T114052.tif",
+        "S2B_MSIL2A_20220403T050649_R019_T43PGQ_20220403T183536.tif"
+      ],
+      "post_scene": "S2A_MSIL2A_20230103T051221_R019_T43PGQ_20240807T084203.tif",
+      "has_delta": true,
+      "scenario": "greening",
+      "has_injection_truth": true
+    }
+  }
+}

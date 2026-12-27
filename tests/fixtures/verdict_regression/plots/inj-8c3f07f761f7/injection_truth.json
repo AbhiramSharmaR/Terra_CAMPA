@@ -1,0 +1,57 @@
+{
+  "scenario": {
+    "name": "transient_dip",
+    "seed": 1463133592,
+    "parameters": {
+      "n_transient": 2
+    }
+  },
+  "rng_seed": 1463133592,
+  "rep": 0,
+  "source_plot_id": "example",
+  "new_plot_id": "inj-8c3f07f761f7",
+  "injection_date": "2023-03-14",
+  "injection_date_rationale": "seeded random eligible post-planting scene",
+  "affected_scene_ids": [
+    "S2A_MSIL2A_20230314T050651_R019_T43PGQ_20240820T165549",
+    "S2B_MSIL2A_20230319T050659_R019_T43PGQ_20240824T195202",
+    "S2A_MSIL2A_20230403T050651_R019_T43PGQ_20240826T223215",
+    "S2B_MSIL2A_20230408T050659_R019_T43PGQ_20241011T212033",
+    "S2A_MSIL2A_20230413T050651_R019_T43PGQ_20230413T123931",
+    "S2B_MSIL2A_20230418T050659_R019_T43PGQ_20240905T094026",
+    "S2A_MSIL2A_20230423T050651_R019_T43PGQ_20230424T231821"
+  ],
+  "affected_files": [
+    "S2A_MSIL2A_20230314T050651_R019_T43PGQ_20240820T165549.tif",
+    "S2B_MSIL2A_20230408T050659_R019_T43PGQ_20241011T212033.tif",
+    "S2B_MSIL2A_20230319T050659_R019_T43PGQ_20240824T195202.tif",
+    "S2A_MSIL2A_20230423T050651_R019_T43PGQ_20230424T231821.tif",
+    "S2A_MSIL2A_20230403T050651_R019_T43PGQ_20240826T223215.tif",
+    "S2B_MSIL2A_20230418T050659_R019_T43PGQ_20240905T094026.tif",
+    "S2A_MSIL2A_20230413T050651_R019_T43PGQ_20230413T123931.tif"
+  ],
+  "pixel_modifications": [
+    {
+      "scene_id": "S2A_MSIL2A_20230314T050651_R019_T43PGQ_20240820T165549",
+      "type": "transient_dip",
+      "delta_ndvi": -0.25,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2B_MSIL2A_20230319T050659_R019_T43PGQ_20240824T195202",
+      "type": "transient_dip",
+      "delta_ndvi": -0.25,
+      "n_pixels": 400
+    }
+  ],
+  "expected_polygons": [],
+  "expected_change_classes": [],
+  "patch_nonbuiltup_fraction": null,
+  "patch_window_origin": null,
+  "patch_warning": null,
+  "expected_verdict": "needs_field_verification",
+  "notes": [
+    "Injected effects are idealised and spatially uniform or compact.",
+    "Real-world detection performance will be lower."
+  ]
+}

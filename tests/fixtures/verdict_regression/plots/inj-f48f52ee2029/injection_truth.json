@@ -1,0 +1,223 @@
+{
+  "scenario": {
+    "name": "greening",
+    "seed": 3543791998,
+    "parameters": {
+      "delta_final": 0.03
+    }
+  },
+  "rng_seed": 3543791998,
+  "rep": 0,
+  "source_plot_id": "example",
+  "new_plot_id": "inj-f48f52ee2029",
+  "injection_date": "2022-07-01",
+  "injection_date_rationale": "greening ramp starts at the plantation start date (0 at start, delta_final at the last scene)",
+  "affected_scene_ids": [
+    "S2A_MSIL2A_20220816T050711_R019_T43PGQ_20240720T180754",
+    "S2A_MSIL2A_20220905T050711_R019_T43PGQ_20220905T142813",
+    "S2A_MSIL2A_20220925T050701_R019_T43PGQ_20220925T185926",
+    "S2A_MSIL2A_20221025T050901_R019_T43PGQ_20240724T102838",
+    "S2B_MSIL2A_20221129T051149_R019_T43PGQ_20221130T143821",
+    "S2B_MSIL2A_20221219T051229_R019_T43PGQ_20221219T215349",
+    "S2A_MSIL2A_20221224T051221_R019_T43PGQ_20221225T054656",
+    "S2B_MSIL2A_20221229T051219_R019_T43PGQ_20221230T092731",
+    "S2A_MSIL2A_20230103T051221_R019_T43PGQ_20240807T084203",
+    "S2B_MSIL2A_20230108T051209_R019_T43PGQ_20240809T215834",
+    "S2B_MSIL2A_20230118T051139_R019_T43PGQ_20240811T071937",
+    "S2B_MSIL2A_20230128T051049_R019_T43PGQ_20230130T000353",
+    "S2B_MSIL2A_20230207T050959_R019_T43PGQ_20240812T155347",
+    "S2A_MSIL2A_20230212T050931_R019_T43PGQ_20240814T081354",
+    "S2B_MSIL2A_20230217T050859_R019_T43PGQ_20230217T213108",
+    "S2A_MSIL2A_20230222T050821_R019_T43PGQ_20230224T020556",
+    "S2A_MSIL2A_20230304T050711_R019_T43PGQ_20240819T062628",
+    "S2A_MSIL2A_20230314T050651_R019_T43PGQ_20240820T165549",
+    "S2B_MSIL2A_20230319T050659_R019_T43PGQ_20240824T195202",
+    "S2A_MSIL2A_20230403T050651_R019_T43PGQ_20240826T223215",
+    "S2B_MSIL2A_20230408T050659_R019_T43PGQ_20241011T212033",
+    "S2A_MSIL2A_20230413T050651_R019_T43PGQ_20230413T123931",
+    "S2B_MSIL2A_20230418T050659_R019_T43PGQ_20240905T094026",
+    "S2A_MSIL2A_20230423T050651_R019_T43PGQ_20230424T231821"
+  ],
+  "affected_files": [
+    "S2B_MSIL2A_20230128T051049_R019_T43PGQ_20230130T000353.tif",
+    "S2A_MSIL2A_20230304T050711_R019_T43PGQ_20240819T062628.tif",
+    "S2B_MSIL2A_20221219T051229_R019_T43PGQ_20221219T215349.tif",
+    "S2B_MSIL2A_20230418T050659_R019_T43PGQ_20240905T094026.tif",
+    "S2B_MSIL2A_20230217T050859_R019_T43PGQ_20230217T213108.tif",
+    "S2B_MSIL2A_20221129T051149_R019_T43PGQ_20221130T143821.tif",
+    "S2A_MSIL2A_20230403T050651_R019_T43PGQ_20240826T223215.tif",
+    "S2A_MSIL2A_20221224T051221_R019_T43PGQ_20221225T054656.tif",
+    "S2B_MSIL2A_20221229T051219_R019_T43PGQ_20221230T092731.tif",
+    "S2A_MSIL2A_20220905T050711_R019_T43PGQ_20220905T142813.tif",
+    "S2B_MSIL2A_20230207T050959_R019_T43PGQ_20240812T155347.tif",
+    "S2A_MSIL2A_20220816T050711_R019_T43PGQ_20240720T180754.tif",
+    "S2A_MSIL2A_20221025T050901_R019_T43PGQ_20240724T102838.tif",
+    "S2B_MSIL2A_20230319T050659_R019_T43PGQ_20240824T195202.tif",
+    "S2A_MSIL2A_20230423T050651_R019_T43PGQ_20230424T231821.tif",
+    "S2B_MSIL2A_20230118T051139_R019_T43PGQ_20240811T071937.tif",
+    "S2A_MSIL2A_20230222T050821_R019_T43PGQ_20230224T020556.tif",
+    "S2A_MSIL2A_20230314T050651_R019_T43PGQ_20240820T165549.tif",
+    "S2B_MSIL2A_20230408T050659_R019_T43PGQ_20241011T212033.tif",
+    "S2B_MSIL2A_20230108T051209_R019_T43PGQ_20240809T215834.tif",
+    "S2A_MSIL2A_20220925T050701_R019_T43PGQ_20220925T185926.tif",
+    "S2A_MSIL2A_20230103T051221_R019_T43PGQ_20240807T084203.tif",
+    "S2A_MSIL2A_20230212T050931_R019_T43PGQ_20240814T081354.tif",
+    "S2A_MSIL2A_20230413T050651_R019_T43PGQ_20230413T123931.tif"
+  ],
+  "pixel_modifications": [
+    {
+      "scene_id": "S2A_MSIL2A_20220816T050711_R019_T43PGQ_20240720T180754",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.0,
+      "n_pixels": 84
+    },
+    {
+      "scene_id": "S2A_MSIL2A_20220905T050711_R019_T43PGQ_20220905T142813",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.0013043478260869564,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2A_MSIL2A_20220925T050701_R019_T43PGQ_20220925T185926",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.002608695652173913,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2A_MSIL2A_20221025T050901_R019_T43PGQ_20240724T102838",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.003913043478260869,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2B_MSIL2A_20221129T051149_R019_T43PGQ_20221130T143821",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.005217391304347826,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2B_MSIL2A_20221219T051229_R019_T43PGQ_20221219T215349",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.006521739130434782,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2A_MSIL2A_20221224T051221_R019_T43PGQ_20221225T054656",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.007826086956521738,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2B_MSIL2A_20221229T051219_R019_T43PGQ_20221230T092731",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.009130434782608696,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2A_MSIL2A_20230103T051221_R019_T43PGQ_20240807T084203",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.010434782608695651,
+      "n_pixels": 16
+    },
+    {
+      "scene_id": "S2B_MSIL2A_20230108T051209_R019_T43PGQ_20240809T215834",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.01173913043478261,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2B_MSIL2A_20230118T051139_R019_T43PGQ_20240811T071937",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.013043478260869565,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2B_MSIL2A_20230128T051049_R019_T43PGQ_20230130T000353",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.014347826086956521,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2B_MSIL2A_20230207T050959_R019_T43PGQ_20240812T155347",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.015652173913043476,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2A_MSIL2A_20230212T050931_R019_T43PGQ_20240814T081354",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.016956521739130433,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2B_MSIL2A_20230217T050859_R019_T43PGQ_20230217T213108",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.018260869565217393,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2A_MSIL2A_20230222T050821_R019_T43PGQ_20230224T020556",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.019565217391304346,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2A_MSIL2A_20230304T050711_R019_T43PGQ_20240819T062628",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.020869565217391303,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2A_MSIL2A_20230314T050651_R019_T43PGQ_20240820T165549",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.02217391304347826,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2B_MSIL2A_20230319T050659_R019_T43PGQ_20240824T195202",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.02347826086956522,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2A_MSIL2A_20230403T050651_R019_T43PGQ_20240826T223215",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.024782608695652172,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2B_MSIL2A_20230408T050659_R019_T43PGQ_20241011T212033",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.02608695652173913,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2A_MSIL2A_20230413T050651_R019_T43PGQ_20230413T123931",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.027391304347826086,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2B_MSIL2A_20230418T050659_R019_T43PGQ_20240905T094026",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.028695652173913042,
+      "n_pixels": 400
+    },
+    {
+      "scene_id": "S2A_MSIL2A_20230423T050651_R019_T43PGQ_20230424T231821",
+      "type": "ndvi_shift",
+      "delta_ndvi": 0.03,
+      "n_pixels": 400
+    }
+  ],
+  "expected_polygons": [],
+  "expected_change_classes": [],
+  "patch_nonbuiltup_fraction": null,
+  "patch_window_origin": null,
+  "patch_warning": null,
+  "expected_verdict": null,
+  "notes": [
+    "Injected effects are idealised and spatially uniform or compact.",
+    "Real-world detection performance will be lower."
+  ]
+}

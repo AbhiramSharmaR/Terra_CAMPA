@@ -1,0 +1,26 @@
+{
+  "scenario": {
+    "name": "null",
+    "seed": 2456004658,
+    "parameters": {}
+  },
+  "rng_seed": 2456004658,
+  "rep": 0,
+  "source_plot_id": "example",
+  "new_plot_id": "inj-378d6a6f9780",
+  "injection_date": null,
+  "injection_date_rationale": null,
+  "affected_scene_ids": [],
+  "affected_files": [],
+  "pixel_modifications": [],
+  "expected_polygons": [],
+  "expected_change_classes": [],
+  "patch_nonbuiltup_fraction": null,
+  "patch_window_origin": null,
+  "patch_warning": null,
+  "expected_verdict": "needs_field_verification",
+  "notes": [
+    "Injected effects are idealised and spatially uniform or compact.",
+    "Real-world detection performance will be lower."
+  ]
+}

@@ -1,0 +1,133 @@
+{
+  "schema_version": "1.0",
+  "plot_id": "inj-fb79f2c566c6",
+  "cache_key": "5e62bd9684316b7f113568b457e59950e965a1c9bd4ac094a92cba32cd1aab0f",
+  "created_utc": "2026-12-05T17:21:32Z",
+  "code_commit": "6a6f231cce566ccbd50b62594f587cedd5aaa6fa",
+  "code_dirty": false,
+  "config_hash": "9fc3e8c581408a44594371612cd1d7d1180d3843a4df9f50d693e0bf86cb1eb7",
+  "acquisition_fingerprint": "a2eac53143bee65d78cee3e8602ac2dbe9371562f64865692004c6d635089db7",
+  "boundary_sha256": "05c912e067299a78217f3b7ffabf7cf5bed8088ab55a25ff243280e20ff56d2a",
+  "window": {
+    "start": "2022-01-01",
+    "end": "2023-04-30"
+  },
+  "grid": {
+    "epsg": 32643,
+    "transform": [
+      10.0,
+      0.0,
+      779900.0,
+      0.0,
+      -10.0,
+      1424280.0
+    ],
+    "width": 461,
+    "height": 461,
+    "resolution_m": 10.0,
+    "bounds_utm": [
+      779900.0,
+      1419670.0,
+      784510.0,
+      1424280.0
+    ]
+  },
+  "max_scenes": null,
+  "plot_mask": {
+    "all_touched": false,
+    "n_pixels": 400
+  },
+  "sources": {
+    "sentinel2": {
+      "status": "ok",
+      "error": null,
+      "n_items": 3,
+      "dir": "sentinel2",
+      "details": {
+        "index": "data\\audit\\example\\cache\\5e62bd9684316b7f\\s2\\index.json",
+        "written_scenes": 44,
+        "skipped_scenes": 2,
+        "max_scenes": null,
+        "scenes_discovered": 69,
+        "unique_scenes_retained": 46
+      }
+    },
+    "worldcover": {
+      "status": "ok",
+      "error": null,
+      "n_items": 1,
+      "dir": "worldcover",
+      "details": {
+        "year": 2021,
+        "item_ids": [
+          "ESA_WorldCover_10m_2021_v200_N12E075"
+        ],
+        "class_map": {
+          "80": 0,
+          "50": 1,
+          "10": 2,
+          "40": 3,
+          "60": 4
+        },
+        "ignore_class": 255
+      }
+    },
+    "hansen": {
+      "status": "ok",
+      "error": null,
+      "n_items": 1,
+      "dir": "hansen",
+      "details": {
+        "version": "GFC-2025-v1.13",
+        "tiles": [
+          "20N_070E"
+        ],
+        "lossyear_semantics": "lossyear value v means calendar year 2000+v; 0 means no loss in the Hansen record.",
+        "nodata": 255
+      }
+    },
+    "chirps": {
+      "status": "ok",
+      "error": null,
+      "n_items": 148,
+      "dir": "chirps",
+      "details": {
+        "method": "erddap",
+        "erddap_url": "https://coastwatch.pfeg.noaa.gov/erddap/griddap/chirps20GlobalMonthlyP05",
+        "variable": "precip",
+        "coverage_end": null,
+        "months_requested": 148,
+        "months_retrieved": 148,
+        "months_beyond_coverage": [],
+        "cells_used": [
+          {
+            "lat": 12.875000000000002,
+            "lon": 77.62500000000001
+          }
+        ],
+        "nearest_cell_fallback": true,
+        "retrieved_utc": "2026-12-05T17:21:31Z",
+        "missing_months": [],
+        "csv": "data\\audit\\example\\cache\\5e62bd9684316b7f\\rainfall\\chirps_monthly.csv",
+        "n_rows": 148,
+        "first_month": "2011-01",
+        "last_month": "2023-04",
+        "reused": false
+      }
+    },
+    "sentinel1": {
+      "status": "skipped",
+      "error": null,
+      "n_items": 0,
+      "dir": null,
+      "details": {
+        "reason": "S1 omitted from trimmed regression fixture"
+      }
+    }
+  },
+  "warnings": [
+    "audit_end_date is less than 365 days after plantation_start_date; early-year conclusions will be weak.",
+    "INJECTED: synthetic modification, see injection_truth.json",
+    "Trimmed offline regression fixture: 2 baseline scenes + 1 post-planting S2 scene; S1 omitted."
+  ]
+}
