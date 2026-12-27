@@ -14,7 +14,7 @@ the protected audit pipeline. Read **What NOT to claim** before you start.
 2. **Prepare each cache while you still have internet** — run the printed
    pipeline commands (they target `data/audit/campa_<SITE>/`):
    ```bat
-   C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.prepare --plot data\campa_sites\<SITE>\plot.json --out-root data\audit
+   C:\path\to\geospectra-app\python.exe -m src.audit.prepare --plot data\campa_sites\<SITE>\plot.json --out-root data\audit
    ```
 3. **Finalize** each site and check the readiness grade:
    ```bat

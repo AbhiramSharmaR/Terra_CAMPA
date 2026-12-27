@@ -120,7 +120,7 @@ Use the pipeline interpreter that has the audit dependencies (the same one you
 set as `GEOCAM_PIPELINE_PYTHON`), for example:
 
 ```bat
-C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.prepare --plot data\campa_sites\KARNATAKA-EXAMPLE\plot.json --out-root data\audit
+C:\path\to\geospectra-app\python.exe -m src.audit.prepare --plot data\campa_sites\KARNATAKA-EXAMPLE\plot.json --out-root data\audit
 ```
 
 This step needs the internet. It is expected to take a while.

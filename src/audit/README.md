@@ -14,32 +14,32 @@ inference package or its tests.
 
 ## Quick start
 
-Use the project environment that already has rasterio, numpy, shapely and
-pyproj. On this machine that is:
+Use the pipeline environment that has rasterio, numpy, shapely and pyproj
+(for example `conda activate geospectra-app`):
 
 ```powershell
-& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.prepare `
+python -m src.audit.prepare `
     --plot plots/_example/plot.json --validate-only
 ```
 
 Plan without writes or network:
 
 ```powershell
-& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.prepare `
+python -m src.audit.prepare `
     --plot plots/_example/plot.json --dry-run
 ```
 
 Inspect a completed cache offline:
 
 ```powershell
-& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.inspect_cache `
+python -m src.audit.inspect_cache `
     data/audit/example
 ```
 
 Run the Phase 1 tests:
 
 ```powershell
-& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m unittest tests.test_audit_phase1 -v
+python -m unittest tests.test_audit_phase1 -v
 ```
 
 ## CLI
@@ -158,21 +158,21 @@ contains `<plot_id>/cache/<key16>/acquisition_manifest.json`.
 Plan without writes or network:
 
 ```powershell
-& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.build_series `
+python -m src.audit.build_series `
     --plot plots/_example/plot.json --out-root data/audit --dry-run
 ```
 
 Build the analysis:
 
 ```powershell
-& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.build_series `
+python -m src.audit.build_series `
     --plot plots/_example/plot.json --out-root data/audit
 ```
 
 Inspect it offline, verify every file hash and series scene reference:
 
 ```powershell
-& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.inspect_analysis `
+python -m src.audit.inspect_analysis `
     data/audit/example
 ```
 
@@ -272,11 +272,11 @@ together. Use `--phase 2` for the historical descriptive-only output.
 
 ```powershell
 # Plan both phases without writing anything
-& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.build_series `
+python -m src.audit.build_series `
     --plot plots/_example/plot.json --out-root data/audit --phase 3 --dry-run
 
 # Build Phase 2 + Phase 3
-& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.build_series `
+python -m src.audit.build_series `
     --plot plots/_example/plot.json --out-root data/audit --phase 3
 ```
 
@@ -433,7 +433,7 @@ Every threshold is an **uncalibrated starting value**.
 
 ```powershell
 # Build Phases 2–4 (default)
-& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.build_series `
+python -m src.audit.build_series `
     --plot plots/_example/plot.json --out-root data/audit --phase 4
 ```
 
@@ -519,22 +519,22 @@ Phase 5A adds:
 
 ```powershell
 # Full run (Phases 2-4 + verdict + bundle)
-& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.run_audit `
+python -m src.audit.run_audit `
     --plot plots/_example/plot.json --out-root data/audit
 
 # Verify a bundle
-& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.verify_bundle `
+python -m src.audit.verify_bundle `
     data/audit/example/bundles/<bundle_id>
 
 # Dry-run the validation suite
-& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.validation.run_suite `
+python -m src.audit.validation.run_suite `
     --source-plot plots/_example/plot.json `
     --config configs/audit_long.json `
     --out-root /tmp/suite_out `
     --dry-run
 
 # Quick suite run
-& C:\Users\Abhiram\miniforge3\envs\geospectra-app\python.exe -m src.audit.validation.run_suite `
+python -m src.audit.validation.run_suite `
     --source-plot plots/_example/plot.json `
     --config configs/audit_long.json `
     --out-root /tmp/suite_out `

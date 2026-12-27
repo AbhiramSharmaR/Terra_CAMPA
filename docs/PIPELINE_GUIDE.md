@@ -15,7 +15,7 @@ All commands below must be run with the `geospectra-app` conda env active.
 conda activate geospectra-app
 
 # Always run from the repo root
-cd "C:\Users\Abhiram\Desktop\GeoTerra\TerraMind-Sentinel2"
+cd <path-to-repository>
 ```
 
 Alternatively, prefix every command with `conda run -n geospectra-app` to skip
