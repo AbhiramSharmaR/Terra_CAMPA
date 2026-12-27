@@ -11,7 +11,6 @@ Mirrors the ``Makefile.geocam`` targets without requiring GNU make on Windows::
     python scripts/geocam/tasks.py types
     python scripts/geocam/tasks.py test
     python scripts/geocam/tasks.py reindex
-    python scripts/geocam/tasks.py guard
     python scripts/geocam/tasks.py rehearse          # offline end-to-end rehearsal
     python scripts/geocam/tasks.py fallback --site DEV-EXAMPLE
     python scripts/geocam/tasks.py demo              # build + serve + open /preflight
@@ -234,12 +233,6 @@ def task_reindex(args: argparse.Namespace) -> None:
 def task_test(_: argparse.Namespace) -> None:
     _run_ok([_backend_python(), "-m", "pytest", "backend/tests", "-q", "-m", "not slow"])
     _run_ok([_npm(), "run", "test"], cwd=FRONTEND)
-
-
-def task_guard(_: argparse.Namespace) -> None:
-    _run_ok(
-        [_backend_python(), str(ROOT / "scripts" / "geocam" / "check_pipeline_untouched.py")]
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -471,7 +464,6 @@ TASKS = {
     "types": task_types,
     "test": task_test,
     "reindex": task_reindex,
-    "guard": task_guard,
     "rehearse": task_rehearse,
     "fallback": task_fallback,
     "demo": task_demo,

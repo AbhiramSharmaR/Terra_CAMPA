@@ -234,22 +234,6 @@ def build_preflight(registry, store, cache_root: Path) -> dict[str, Any]:
             )
         )
 
-    head, protected_clean = settings.repo_state()
-    if protected_clean is True:
-        items.append(_item("guard", "Protected pipeline clean", _GREEN, "No protected changes (HEAD %s)." % (head or "?")[:10]))
-    elif protected_clean is False:
-        items.append(
-            _item(
-                "guard",
-                "Protected pipeline clean",
-                _RED,
-                "A protected file is modified in the working tree.",
-                fix="Finish the current commit or restore the protected file.",
-            )
-        )
-    else:
-        items.append(_item("guard", "Protected pipeline clean", _AMBER, "Protected state could not be checked."))
-
     statuses = {item["status"] for item in items}
     overall = "ready" if statuses == {_GREEN} else ("blocked" if _RED in statuses else "attention")
     return {

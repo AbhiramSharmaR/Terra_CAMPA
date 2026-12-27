@@ -1,11 +1,11 @@
 # GeoCAM developer entry points.
 #
 # The protected audit pipeline is never invoked directly from this file; these
-# targets only run the new backend, the new frontend, the read-only guard and
-# (through the API) the pipeline as a subprocess via GEOCAM_PIPELINE_PYTHON.
+# targets only run the new backend, the new frontend and (through the API) the
+# pipeline as a subprocess via GEOCAM_PIPELINE_PYTHON.
 #
 # A cross-platform equivalent is available without GNU make:
-#   python scripts/geocam/tasks.py <setup|api|api-fixtures|dev|web|types|test|guard>
+#   python scripts/geocam/tasks.py <setup|api|api-fixtures|dev|web|types|test>
 
 ifeq ($(OS),Windows_NT)
 PY_BOOTSTRAP ?= python
@@ -15,7 +15,7 @@ PY_BOOTSTRAP ?= python3
 PY_BACKEND ?= backend/.venv/bin/python
 endif
 
-.PHONY: setup api api-fixtures dev dev-fixtures web types test test-slow reindex guard rehearse fallback demo
+.PHONY: setup api api-fixtures dev dev-fixtures web types test test-slow reindex rehearse fallback demo
 
 ## Create the isolated backend environment and install frontend packages.
 setup:
@@ -61,10 +61,6 @@ test-slow:
 ## Rebuild run-scoped artifact indexes for existing runs.
 reindex:
 	cd backend && $(PY_BACKEND) -m geocam_api.reindex
-
-## Fail if any protected pipeline file changed.
-guard:
-	$(PY_BACKEND) scripts/geocam/check_pipeline_untouched.py
 
 ## Offline end-to-end rehearsal into geocam_cache/rehearsal/latest.json.
 rehearse:

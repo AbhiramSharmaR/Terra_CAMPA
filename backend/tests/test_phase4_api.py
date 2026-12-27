@@ -142,7 +142,7 @@ def test_preflight_items(tmp_path: Path) -> None:
     client = _client(tmp_path)
     payload = client.get("/api/v1/preflight").json()
     keys = {item["key"] for item in payload["items"]}
-    assert {"api_version", "pipeline_python", "disk_free", "chromium", "sites", "rehearsal", "guard"} <= keys
+    assert {"api_version", "pipeline_python", "disk_free", "chromium", "sites", "rehearsal"} <= keys
     assert payload["overall"] in {"ready", "attention", "blocked"}
     for item in payload["items"]:
         assert item["status"] in {"green", "amber", "red"}

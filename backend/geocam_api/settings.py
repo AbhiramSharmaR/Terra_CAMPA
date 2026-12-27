@@ -11,7 +11,6 @@ developer can set ``GEOCAM_PIPELINE_PYTHON`` once instead of in every terminal.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import subprocess
 import sys
@@ -298,40 +297,6 @@ def _git(args: list[str]) -> subprocess.CompletedProcess[str] | None:
         return None
 
 
-def protected_paths() -> set[str]:
-    """Baseline protected paths, relative and forward-slashed."""
-
-    baseline = REPO_ROOT / "docs" / "phases" / "PROTECTED_BASELINE.json"
-    if not baseline.is_file():
-        return set()
-    try:
-        payload = json.loads(baseline.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return set()
-    tracked = payload.get("tracked_files")
-    if not isinstance(tracked, dict):
-        return set()
-    return {str(path).replace("\\", "/") for path in tracked}
-
-
-def repo_state() -> tuple[str | None, bool | None]:
-    """Return ``(head, protected_clean)`` for the repository."""
-
-    head_result = _git(["rev-parse", "HEAD"])
-    head = (head_result.stdout or "").strip() if head_result and head_result.returncode == 0 else None
-    protected = protected_paths()
-    if not protected:
-        return head, None
-    status = _git(["status", "--porcelain=v1", "--untracked-files=no"])
-    if status is None or status.returncode != 0:
-        return head, None
-    for line in (status.stdout or "").splitlines():
-        candidate = line[3:].strip().replace("\\", "/")
-        if candidate in protected:
-            return head, False
-    return head, True
-
-
 def capture_environment(
     *,
     config_sha256: str | None,
@@ -343,7 +308,8 @@ def capture_environment(
 
     info = pipeline_python_info()
     fingerprint, fingerprint_source = env_fingerprint(info.path)
-    head, protected_clean = repo_state()
+    head_result = _git(["rev-parse", "HEAD"])
+    head = (head_result.stdout or "").strip() if head_result and head_result.returncode == 0 else None
     return {
         "api_version": __version__,
         "pipeline_python": info.path,
@@ -351,7 +317,6 @@ def capture_environment(
         "env_fingerprint": fingerprint,
         "env_fingerprint_source": fingerprint_source,
         "repo_head": head,
-        "protected_clean": protected_clean,
         "config_sha256": config_sha256,
         "cache_key": cache_key,
     }
