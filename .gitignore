@@ -10,6 +10,11 @@ sample_data/*.tiff
 *.pth
 *.ckpt
 
+# Local environment overrides. Keep the .env.example templates tracked.
+.env
+.env.*
+!.env.example
+
 # Generated GeoSpectra data.
 # Everything under data/ is ignored except the .gitkeep placeholders that
 # keep the directory structure in git. Imagery, labels, masks and patches are
