@@ -15,5 +15,5 @@ They are not produced by the test suite and are not required to run the code.
 To regenerate them, run:
 
 ```powershell
-python inference_sentinel2.py --input sample_data/River_2.tif --output-dir outputs
+python terramind/inference_sentinel2.py --input sample_data/River_2.tif --output-dir outputs
 ```

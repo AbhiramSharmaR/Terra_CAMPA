@@ -3,8 +3,6 @@ import { Route, Routes } from 'react-router-dom'
 
 import { AppShell } from '@/components/layout/AppShell'
 import { NotFoundScreen } from '@/components/layout/NotFoundScreen'
-import { DevFx } from '@/pages/DevFx'
-import { DevStates } from '@/pages/DevStates'
 import { LiveRun } from '@/pages/LiveRun'
 import { Overview } from '@/pages/Overview'
 import { Preflight } from '@/pages/Preflight'
@@ -43,8 +41,6 @@ function WorkspaceRoute() {
 export function App() {
   return (
     <Routes>
-      <Route path="/dev/fx" element={<DevFx />} />
-      <Route path="/dev/states" element={<DevStates />} />
       <Route element={<AppShell />}>
         <Route index element={<Overview />} />
         <Route path="sites" element={<Sites />} />

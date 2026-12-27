@@ -191,7 +191,7 @@ pip install -r requirements.txt
 ## 15. Environment Verification
 
 ```powershell
-python verify_install.py
+python terramind/verify_install.py
 ```
 
 This prints `PASS`/`FAIL` for Python, PyTorch, CUDA, GPU name, Rasterio,
@@ -284,13 +284,13 @@ ordering, and output extraction match the original experiment.
 ## 20. Running Inference
 
 ```powershell
-python inference_sentinel2.py --input sample_data/River_2.tif
+python terramind/inference_sentinel2.py --input sample_data/River_2.tif
 ```
 
 With options:
 
 ```powershell
-python inference_sentinel2.py --input sample_data/River_2.tif --output-dir outputs --device auto --image-size 224
+python terramind/inference_sentinel2.py --input sample_data/River_2.tif --output-dir outputs --device auto --image-size 224
 ```
 
 Outputs are written to `outputs/`:

@@ -19,6 +19,7 @@ from rasterio.transform import from_origin
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "terramind"))
 from inference_sentinel2 import preprocess_sentinel2  # noqa: E402
 
 
