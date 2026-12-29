@@ -67,7 +67,12 @@ _NO_CLEAR_ON_FAIL = {
     "P1_above_placebo_q95",
     "P1_recent_positive_share",
 }
-_INSUFFICIENCY_ON_FAIL = {"P1_placebo_available", "P1_no_rain_confounding", "P1_min_post_seasons"}
+_INSUFFICIENCY_ON_FAIL = {
+    "P1_placebo_available",
+    "P1_no_rain_confounding",
+    "P1_canopy_cover_gain",
+    "P1_min_post_seasons",
+}
 
 _INSUFFICIENCY_TEMPLATES = [
     re.compile(r"^only \d+ complete post-planting season\(s\); at least \d+ are required$", re.I),
@@ -83,6 +88,7 @@ _INSUFFICIENCY_TEMPLATES = [
     re.compile(r"^at least one season is flagged as rainfall-confounded$", re.I),
     re.compile(r"^rainfall could not be assessed for the latest complete season; on_track requires a known rainfall status$", re.I),
     re.compile(r"^rainfall could not be assessed for at least one complete post-planting season; on_track requires known rainfall status$", re.I),
+    re.compile(r"^canopy gain is not verified yet$", re.I),
     re.compile(r"^mixed or insufficient evidence$", re.I),
 ]
 _REVIEW_TEMPLATES = [

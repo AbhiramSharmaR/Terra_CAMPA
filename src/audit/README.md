@@ -587,9 +587,12 @@ data/audit/<plot_id>/
    polygons above threshold. A missing or unknown rain status for the
    season(s) required by the configured scope also fails the rain gate
    ("rainfall could not be assessed") instead of being treated as not
-   confounded. The old all-season positive share is reported as context only,
-   and earlier rain-confounded seasons reduce confidence but do not block
-   under the default scope. These are uncalibrated policy choices
+   confounded. In `canopy_closure` phase mode the cover-fraction gain check
+   is not implemented yet, so P1 fails with "canopy gain is not verified
+   yet" (no threshold is invented). The old all-season positive share is
+   reported as context only, and earlier rain-confounded seasons reduce
+   confidence but do not block under the default scope. These are
+   uncalibrated policy choices
    based on reasoning, not tuning against the validation suite.
 4. **D1** → otherwise `needs_field_verification` with a reason.
 

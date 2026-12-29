@@ -925,27 +925,18 @@ def _check_p1(
                 % (loss_total, area_threshold)
             )
 
-    # P1.8: canopy_closure — require non-negative cover fraction gain
+    # P1.8: canopy_closure — cover fraction gain is not verified yet.
+    # Fail explicitly rather than inventing a threshold; the check will pass
+    # only once a real cover-fraction gain verification exists.
     if phase_mode == "canopy_closure":
-        trajectory = audit_result.get("trajectory") or {}
-        traj_seasons = trajectory.get("seasons") or []
-        baseline_dense = None
-        latest_dense = None
-        baseline_control_dense = None
-        latest_control_dense = None
-        for s in traj_seasons:
-            if not isinstance(s, Mapping):
-                continue
-            if s.get("is_baseline"):
-                pass  # cover fractions not in trajectory; use context note
-        # Cover fraction gain check: recorded as a trace entry with available=False
-        # when the cover CSV is not embedded in audit_result.
+        canopy_reason = "canopy gain is not verified yet"
         trace.append(_trace_entry(
             "P1_canopy_cover_gain",
-            True,  # pass by default; real check requires cover CSV
-            "canopy_closure phase: cover fraction gain check deferred to cover_fractions.csv",
+            False,
+            canopy_reason,
             source_key="series/cover_fractions.csv",
         ))
+        failing.append(canopy_reason)
 
     on_track = len(failing) == 0
     return on_track, failing

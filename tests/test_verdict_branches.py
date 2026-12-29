@@ -1084,14 +1084,12 @@ def test_concern_1_missing_rainfall_fails_gate():
     )
 
 
-def test_concern_2_canopy_gain_check_passes_by_default_under_review():
-    """CURRENT BEHAVIOUR UNDER REVIEW (concern 2).
+def test_concern_2_canopy_gain_check_fails_until_verified():
+    """Fixed concern 2: canopy_closure cannot auto-pass P1.8.
 
-    ``verdict.py:913-918`` unconditionally appends a ``P1_canopy_cover_gain``
-    trace entry with ``passed=True`` and never adds a failing reason, even
-    though no cover fractions are read from ``audit_result``.  A canopy_closure
-    result therefore passes P1.8 by default.  This test pins the current
-    behaviour only; it is NOT an assertion that the check is meaningful.
+    ``_check_p1`` now fails ``P1_canopy_cover_gain`` with the reason
+    "canopy gain is not verified yet" instead of a hard-coded pass.  No
+    threshold is invented; a canopy_closure result falls to D1.
     """
     ar = _result(
         seasons=[
@@ -1105,10 +1103,12 @@ def test_concern_2_canopy_gain_check_passes_by_default_under_review():
     v = run_verdict(ar, AuditConfig())
     assert v["phase_mode"] == "canopy_closure"
     check = _trace(v, "P1_canopy_cover_gain")
-    assert check["passed"] is True
-    assert "deferred to cover_fractions.csv" in check["reason"]
-    assert v["state"] == "on_track"
-    assert not any("cover" in r.lower() for r in v["reasons"])
+    assert check["passed"] is False
+    assert check["reason"] == "canopy gain is not verified yet"
+    assert v["state"] == "needs_field_verification"
+    assert v["confidence"] is None
+    assert v["confidence_label"] == "not_applicable"
+    assert "canopy gain is not verified yet" in v["reasons"]
 
     # Greening mode does not even emit the check.
     v_greening = run_verdict(_result(), AuditConfig())

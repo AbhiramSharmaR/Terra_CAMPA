@@ -79,3 +79,21 @@ def test_missing_rainfall_reason_maps_to_insufficient() -> None:
         )
         == "insufficiency"
     )
+
+
+def test_unverified_canopy_gain_maps_to_insufficient() -> None:
+    payload = {
+        "state": "needs_field_verification",
+        "reasons": ["canopy gain is not verified yet"],
+        "decision_trace": [
+            {
+                "check": "P1_canopy_cover_gain",
+                "passed": False,
+                "reason": "canopy gain is not verified yet",
+            }
+        ],
+    }
+    mapping = verdict_mapping.map_verdict(payload)
+    assert mapping.state == "insufficient"
+    assert mapping.basis == "structured"
+    assert verdict_mapping.classify_reason("canopy gain is not verified yet") == "insufficiency"

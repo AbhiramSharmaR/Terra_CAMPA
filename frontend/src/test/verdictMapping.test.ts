@@ -92,6 +92,16 @@ describe('structured gate rules', () => {
     })
     expect(mapping.state).toBe('insufficient')
   })
+
+  it('treats an unverified canopy gain gate as insufficient', () => {
+    const mapping = mapPipelineVerdict({
+      state: 'needs_field_verification',
+      dataSufficiencyPassed: true,
+      decisionTrace: [gate('P1_canopy_cover_gain', false, 'canopy gain is not verified yet')],
+    })
+    expect(mapping.state).toBe('insufficient')
+    expect(classifyReason('canopy gain is not verified yet')).toBe('insufficiency')
+  })
 })
 
 describe('text fallback (only without structured fields)', () => {

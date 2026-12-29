@@ -158,10 +158,12 @@ const NO_CLEAR_CHANGE_ON_FAIL_GATES = new Set([
 ])
 
 /** Positive-evidence gates whose non-pass means the evidence is insufficient
- * (placebo missing, rainfall-confounded, too few seasons). */
+ * (placebo missing, rainfall unknown/confounded, canopy gain unverified,
+ * too few seasons). */
 const INSUFFICIENCY_ON_FAIL_GATES = new Set([
   'P1_placebo_available',
   'P1_no_rain_confounding',
+  'P1_canopy_cover_gain',
   'P1_min_post_seasons',
 ])
 
@@ -187,6 +189,7 @@ const INSUFFICIENCY_TEMPLATES: RegExp[] = [
   /^at least one season is flagged as rainfall-confounded$/i,
   /^rainfall could not be assessed for the latest complete season; on_track requires a known rainfall status$/i,
   /^rainfall could not be assessed for at least one complete post-planting season; on_track requires known rainfall status$/i,
+  /^canopy gain is not verified yet$/i,
   /^mixed or insufficient evidence$/i,
 ]
 

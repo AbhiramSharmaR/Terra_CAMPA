@@ -63,6 +63,7 @@ Positive-evidence (P1) gates (failures occur on the D1 default path):
 | `P1_above_placebo_q95` | `latest DiD X is not above placebo p95 Y` |
 | `P1_recent_positive_share` | `recent positive_share X (a of b) is below Y` |
 | `P1_no_rain_confounding` | `the latest complete season is flagged as rainfall-confounded` / `at least one season is flagged as rainfall-confounded` / `rainfall could not be assessed for the latest complete season; on_track requires a known rainfall status` / `rainfall could not be assessed for at least one complete post-planting season; on_track requires known rainfall status` |
+| `P1_canopy_cover_gain` | `canopy gain is not verified yet` |
 | `P1_no_loss_above_threshold` | `change area X ha exceeds threshold Y ha` |
 
 Direct-loss (N1) evidence sets `likely_non_compliant` with the reason
@@ -97,7 +98,8 @@ Applied in order; the first match wins.
   `baseline reliability`, `heavily repaired`/`geometry repairs`, `placebo is
   unavailable`/`placebo statistics are missing`, `rainfall-confounded`/
   `rain-confounded`/`rain confounding`/`rainfall could not be assessed`,
-  `area discrepancy`, `mixed or insufficient evidence`.
+  `canopy gain is not verified`, `area discrepancy`, `mixed or insufficient
+  evidence`.
 - **Review:** `persistent vegetation loss`, `built-up encroachment`/
   `built_up_like`, `vegetation loss`, `decline`, `disturbance`, `encroachment`,
   `change area ... exceeds threshold`.
@@ -113,6 +115,12 @@ Applied in order; the first match wins.
 | `needs_field_verification` | `latest DiD 0.0325 is not above placebo p95 0.0732` (DEV-EXAMPLE-LONG) | **No clear change detected** | The method found no effect distinguishable from placebo. |
 | `likely_non_compliant` | `persistent vegetation loss or built-up encroachment above threshold` | **Review required** | Detected decline/disturbance. |
 | `on_track` | — | **Positive evidence** | Greening trajectory cleared every gate. |
+
+> Note: the pinned `verdict-DEV-EXAMPLE-LONG.json` fixture predates the
+> `P1_canopy_cover_gain` failure. A freshly computed `canopy_closure` verdict
+> now fails that gate (`canopy gain is not verified yet`) as well; because
+> sufficiency rules are applied first, it maps to **Insufficient evidence**
+> rather than **No clear change detected**.
 
 ---
 
@@ -143,7 +151,7 @@ Decisions use the verdict JSON's **structured fields** wherever they exist:
 | `state == "on_track"` | **Positive evidence** |
 | `state == "likely_non_compliant"` | **Review required** |
 | any `G1_*` gate with `passed == false`, or `data_sufficiency.passed == false` | **Insufficient evidence** |
-| `P1_placebo_available`, `P1_no_rain_confounding` or `P1_min_post_seasons` failed | **Insufficient evidence** |
+| `P1_placebo_available`, `P1_no_rain_confounding`, `P1_canopy_cover_gain` or `P1_min_post_seasons` failed | **Insufficient evidence** |
 | `N1a_encroach_area`, `N1a_persists_to_end`, `N1b_flagged_decline` or `N1c_loss_other_plus_decline` passed, or `P1_no_loss_above_threshold` failed | **Review required** |
 | `P1_latest_did`, `P1_ci_lower_positive`, `P1_above_placebo_q95` or `P1_recent_positive_share` failed | **No clear change detected** |
 
