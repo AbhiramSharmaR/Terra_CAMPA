@@ -81,6 +81,8 @@ _INSUFFICIENCY_TEMPLATES = [
     re.compile(r"^robust placebo statistics are missing from the result for season .*$", re.I),
     re.compile(r"^the latest complete season is flagged as rainfall-confounded$", re.I),
     re.compile(r"^at least one season is flagged as rainfall-confounded$", re.I),
+    re.compile(r"^rainfall could not be assessed for the latest complete season; on_track requires a known rainfall status$", re.I),
+    re.compile(r"^rainfall could not be assessed for at least one complete post-planting season; on_track requires known rainfall status$", re.I),
     re.compile(r"^mixed or insufficient evidence$", re.I),
 ]
 _REVIEW_TEMPLATES = [

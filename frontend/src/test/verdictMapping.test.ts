@@ -141,6 +141,16 @@ describe('text fallback (only without structured fields)', () => {
     expect(
       classifyReason('the latest complete season is flagged as rainfall-confounded'),
     ).toBe('insufficiency')
+    expect(
+      classifyReason(
+        'rainfall could not be assessed for the latest complete season; on_track requires a known rainfall status',
+      ),
+    ).toBe('insufficiency')
+    expect(
+      classifyReason(
+        'rainfall could not be assessed for at least one complete post-planting season; on_track requires known rainfall status',
+      ),
+    ).toBe('insufficiency')
     expect(classifyReason('latest DiD 0.01 is below minimum 0.03')).toBe('no_clear_change')
     expect(classifyReason('a brand new reason')).toBe('unknown')
   })

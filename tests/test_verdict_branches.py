@@ -702,7 +702,7 @@ def test_p1_rain_gate_scopes():
     assert v["state"] == "needs_field_verification"
     assert any("at least one season is flagged" in r for r in v["reasons"])
 
-    # Scope "any" passes when no season has a rain flag.
+    # Scope "any" cannot pass when a required season's rain status is missing.
     ar = _result(
         seasons=[
             _season(2022, rain_present=False),
@@ -710,9 +710,13 @@ def test_p1_rain_gate_scopes():
             _season(2024, rain_present=False),
         ]
     )
-    assert run_verdict(ar, AuditConfig(verdict_rain_gate_scope="any"))["state"] == "on_track"
+    v = run_verdict(ar, AuditConfig(verdict_rain_gate_scope="any"))
+    assert v["state"] == "needs_field_verification"
+    assert any("rainfall could not be assessed" in r for r in v["reasons"])
+    assert _trace(v, "P1_no_rain_confounding")["passed"] is False
+    assert _trace(v, "P1_no_rain_confounding")["value"]["gate"] is None
 
-    # Scope "any" with explicit False flags also passes (rain flag False).
+    # Scope "any" passes when every season has an explicit False flag.
     ar = _result(
         seasons=[
             _season(2022, rain=False),
@@ -721,6 +725,42 @@ def test_p1_rain_gate_scopes():
         ]
     )
     assert run_verdict(ar, AuditConfig(verdict_rain_gate_scope="any"))["state"] == "on_track"
+
+    # Scope "any": one missing season with none confounded fails as unassessed.
+    ar = _result(
+        seasons=[
+            _season(2022, rain=False),
+            _season(2023, rain_present=False),
+            _season(2024, rain=False),
+        ]
+    )
+    v = run_verdict(ar, AuditConfig(verdict_rain_gate_scope="any"))
+    assert v["state"] == "needs_field_verification"
+    assert any("rainfall could not be assessed" in r for r in v["reasons"])
+
+    # Scope "latest": earlier missing status does not block when the latest
+    # complete season has a known False status.
+    ar = _result(
+        seasons=[
+            _season(2022, rain_present=False),
+            _season(2023, rain=False),
+            _season(2024, rain=False),
+        ]
+    )
+    assert run_verdict(ar, AuditConfig())["state"] == "on_track"
+
+    # Scope "latest": latest missing while an earlier season is confounded
+    # still fails because the required latest status cannot be assessed.
+    ar = _result(
+        seasons=[
+            _season(2022, rain=True),
+            _season(2023, rain=False),
+            _season(2024, rain_present=False),
+        ]
+    )
+    v = run_verdict(ar, AuditConfig())
+    assert v["state"] == "needs_field_verification"
+    assert any("rainfall could not be assessed" in r for r in v["reasons"])
 
 
 def test_p1_no_loss_above_threshold_boundary():
@@ -999,14 +1039,12 @@ def test_confidence_rain_multiplier():
 # Known concerns — CURRENT BEHAVIOUR UNDER REVIEW (not a desired-behaviour spec)
 # ---------------------------------------------------------------------------
 
-def test_concern_1_missing_rainfall_can_still_be_on_track_under_review():
-    """CURRENT BEHAVIOUR UNDER REVIEW (concern 1).
+def test_concern_1_missing_rainfall_fails_gate():
+    """Fixed concern 1: missing/unknown rainfall status cannot pass P1.6.
 
-    ``verdict.py:831`` computes ``p1_rain_ok = rain_gate_flag is not True``.
-    When ``rain.confounded`` is absent for every season, ``rain_gate_flag`` is
-    ``None``, which is treated like "not confounded" and does not block
-    on_track.  This test pins the current behaviour only; it is NOT an
-    assertion that missing rainfall should allow on_track.
+    ``_check_p1`` now requires ``rain_gate_flag is False``.  Missing statuses
+    yield ``None`` and fail with a reason saying rainfall could not be
+    assessed; the verdict falls to D1 (``needs_field_verification``).
     """
     ar = _result(seasons=[
         _season(2022, rain_present=False),
@@ -1014,27 +1052,32 @@ def test_concern_1_missing_rainfall_can_still_be_on_track_under_review():
         _season(2024, rain_present=False),
     ])
     v = run_verdict(ar, AuditConfig())
-    assert v["state"] == "on_track"
+    assert v["state"] == "needs_field_verification"
+    assert v["confidence"] is None
+    assert v["confidence_label"] == "not_applicable"
     check = _trace(v, "P1_no_rain_confounding")
-    assert check["passed"] is True
+    assert check["passed"] is False
     assert check["value"]["gate"] is None
     assert check["value"]["latest"] is None
+    assert any("rainfall could not be assessed" in r for r in v["reasons"])
     assert any(
         "Rainfall comparison unavailable; confounding cannot be assessed." in x
         for x in v["limitations"]
     )
-    # Missing rainfall does not trigger the 0.75 confidence penalty either.
+    # The confidence helper's rain_flag None path is unchanged (no 0.75
+    # multiplier); D1 verdicts do not surface confidence anyway.
     assert _conf("on_track", _conf_ar(), _conf_seasons(4), rain_flag=None)[0] == 1.0
 
-    # Only the latest season is missing rain: still passes the gate.
+    # Only the latest season is missing rain: the latest-scope gate fails.
     ar = _result(seasons=[
         _season(2022, rain=False),
         _season(2023, rain=False),
         _season(2024, rain_present=False),
     ])
     v = run_verdict(ar, AuditConfig())
-    assert v["state"] == "on_track"
+    assert v["state"] == "needs_field_verification"
     assert _trace(v, "P1_no_rain_confounding")["value"]["gate"] is None
+    assert any("rainfall could not be assessed" in r for r in v["reasons"])
     assert any(
         "latest complete season" in x and "cannot be assessed" in x
         for x in v["limitations"]

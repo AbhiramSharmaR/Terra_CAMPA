@@ -59,3 +59,23 @@ def test_state_labels_match_blueprint() -> None:
     assert verdict_mapping.state_label("no_clear_change") == "No clear change detected"
     assert verdict_mapping.state_label("positive") == "Positive evidence"
     assert verdict_mapping.state_label("review") == "Review required"
+
+
+def test_missing_rainfall_reason_maps_to_insufficient() -> None:
+    payload = {
+        "state": "needs_field_verification",
+        "reasons": [
+            "rainfall could not be assessed for the latest complete season; "
+            "on_track requires a known rainfall status"
+        ],
+    }
+    mapping = verdict_mapping.map_verdict(payload)
+    assert mapping.state == "insufficient"
+    assert mapping.basis == "text-fallback"
+    assert (
+        verdict_mapping.classify_reason(
+            "rainfall could not be assessed for at least one complete "
+            "post-planting season; on_track requires known rainfall status"
+        )
+        == "insufficiency"
+    )

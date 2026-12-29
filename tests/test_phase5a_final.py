@@ -126,12 +126,14 @@ class VerdictPolicyFinalTests(unittest.TestCase):
         self.assertNotEqual(v["state"], "on_track")
         self.assertTrue(any("rainfall-confounded" in r for r in v["reasons"]))
 
-    def test_missing_latest_rain_is_recorded_as_limitation(self):
+    def test_missing_latest_rain_fails_gate_and_is_recorded(self):
         ar = _three_seasons([0.10, 0.04, 0.05], rain_flags=[True, False, False])
         ar["inference"]["seasons"][-1]["rain"] = {}
         ar["inference"]["seasons"][-1].pop("rain_confounded", None)
         v = run_verdict(ar, AuditConfig())
-        self.assertEqual(v["state"], "on_track")
+        self.assertEqual(v["state"], "needs_field_verification")
+        self.assertIsNone(v["confidence"])
+        self.assertTrue(any("rainfall could not be assessed" in r for r in v["reasons"]))
         self.assertTrue(any("latest complete season" in x for x in v["limitations"]))
 
     def test_polygon_s1_support_overrides_global_availability(self):

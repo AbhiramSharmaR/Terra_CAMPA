@@ -185,6 +185,8 @@ const INSUFFICIENCY_TEMPLATES: RegExp[] = [
   /^robust placebo statistics are missing from the result for season .*$/i,
   /^the latest complete season is flagged as rainfall-confounded$/i,
   /^at least one season is flagged as rainfall-confounded$/i,
+  /^rainfall could not be assessed for the latest complete season; on_track requires a known rainfall status$/i,
+  /^rainfall could not be assessed for at least one complete post-planting season; on_track requires known rainfall status$/i,
   /^mixed or insufficient evidence$/i,
 ]
 

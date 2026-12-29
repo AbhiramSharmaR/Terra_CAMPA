@@ -181,7 +181,7 @@ The three possible verdict states:
 
 | State | Meaning |
 |-------|---------|
-| `on_track` | Greening trajectory consistent with plantation, control-adjusted, rainfall-normalised |
+| `on_track` | Greening trajectory consistent with plantation, control-adjusted, rainfall status known and not confounded |
 | `needs_field_verification` | Insufficient evidence to call either way — send inspector |
 | `likely_non_compliant` | Trajectory, persistence, or encroachment evidence raises concern |
 

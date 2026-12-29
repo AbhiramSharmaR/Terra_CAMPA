@@ -303,14 +303,22 @@ def _plot_area_ha(audit_result: Mapping[str, Any]) -> float | None:
     return _as_float(boundary.get("area_ha"))
 
 
+def _rain_status(season: Mapping[str, Any]) -> bool | None:
+    """Return a season's rain-confounded flag, or None when missing/unknown."""
+    rain = season.get("rain") or {}
+    value = rain.get("confounded") if isinstance(rain, Mapping) else None
+    if isinstance(value, bool):
+        return value
+    return None
+
+
 def _rain_confounded(post_seasons: list[dict]) -> bool | None:
     """Return True if any complete season is rain-confounded, None if no data."""
     flags = []
     for season in post_seasons:
-        rain = season.get("rain") or {}
-        flag = rain.get("confounded")
+        flag = _rain_status(season)
         if flag is not None:
-            flags.append(bool(flag))
+            flags.append(flag)
     if not flags:
         return None
     return any(flags)
@@ -322,24 +330,33 @@ def _rain_scope(
 ) -> tuple[bool | None, bool | None, list[int]]:
     """Return (gate_flag, latest_flag, earlier_flagged_years).
 
-    ``scope='latest'`` blocks on the latest complete season only.  Earlier
-    flagged seasons are still reported as context and still reduce confidence
-    through ``_rain_confounded``.  ``scope='any'`` preserves the old gate.
+    ``scope='latest'`` requires the latest complete season's rain status.
+    Earlier flagged seasons are still reported as context and still reduce
+    confidence through ``_rain_confounded``.  ``scope='any'`` requires every
+    post-planting season's rain status so that "none confounded" is known.
+
+    ``gate_flag`` is True when a required season is flagged confounded, False
+    when every required status is known and none is confounded, and None when
+    a required status is missing or unknown and none is confounded.
     """
     latest_flag: bool | None = None
     earlier: list[int] = []
     if post_seasons:
-        rain = post_seasons[-1].get("rain") or {}
-        value = rain.get("confounded")
-        latest_flag = bool(value) if value is not None else None
+        latest_flag = _rain_status(post_seasons[-1])
     for season in post_seasons[:-1]:
-        rain = season.get("rain") or {}
-        if rain.get("confounded") is True:
+        if _rain_status(season) is True:
             year = _as_int(season.get("season_year"))
             if year is not None:
                 earlier.append(year)
     if scope == "any":
-        return _rain_confounded(post_seasons), latest_flag, earlier
+        statuses = [_rain_status(season) for season in post_seasons]
+        if any(status is True for status in statuses):
+            gate_flag: bool | None = True
+        elif not statuses or any(status is None for status in statuses):
+            gate_flag = None
+        else:
+            gate_flag = False
+        return gate_flag, latest_flag, earlier
     return latest_flag, latest_flag, earlier
 
 
@@ -828,7 +845,9 @@ def _check_p1(
     rain_gate_flag, latest_rain_flag, earlier_flagged = _rain_scope(
         post_seasons, scope
     )
-    p1_rain_ok = rain_gate_flag is not True
+    # Missing/unknown status cannot be treated as "not confounded": the gate
+    # passes only when the required status is known and no season is flagged.
+    p1_rain_ok = rain_gate_flag is False
     trace.append(_trace_entry(
         "P1_no_rain_confounding",
         p1_rain_ok,
@@ -848,13 +867,24 @@ def _check_p1(
         source_key="inference.seasons[*].rain.confounded",
     ))
     if not p1_rain_ok:
-        if scope == "latest":
+        if rain_gate_flag is True:
+            if scope == "latest":
+                failing.append(
+                    "the latest complete season is flagged as rainfall-confounded"
+                )
+            else:
+                failing.append(
+                    "at least one season is flagged as rainfall-confounded"
+                )
+        elif scope == "latest":
             failing.append(
-                "the latest complete season is flagged as rainfall-confounded"
+                "rainfall could not be assessed for the latest complete season; "
+                "on_track requires a known rainfall status"
             )
         else:
             failing.append(
-                "at least one season is flagged as rainfall-confounded"
+                "rainfall could not be assessed for at least one complete "
+                "post-planting season; on_track requires known rainfall status"
             )
     if earlier_flagged:
         evidence.append(_evidence_item(

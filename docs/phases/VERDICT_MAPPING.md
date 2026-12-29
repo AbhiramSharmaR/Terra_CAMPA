@@ -62,7 +62,7 @@ Positive-evidence (P1) gates (failures occur on the D1 default path):
 | `P1_placebo_available` | `placebo is unavailable for the latest season; on_track requires it` / `robust placebo statistics are missing from the result for season Y` |
 | `P1_above_placebo_q95` | `latest DiD X is not above placebo p95 Y` |
 | `P1_recent_positive_share` | `recent positive_share X (a of b) is below Y` |
-| `P1_no_rain_confounding` | `the latest complete season is flagged as rainfall-confounded` / `at least one season is flagged as rainfall-confounded` |
+| `P1_no_rain_confounding` | `the latest complete season is flagged as rainfall-confounded` / `at least one season is flagged as rainfall-confounded` / `rainfall could not be assessed for the latest complete season; on_track requires a known rainfall status` / `rainfall could not be assessed for at least one complete post-planting season; on_track requires known rainfall status` |
 | `P1_no_loss_above_threshold` | `change area X ha exceeds threshold Y ha` |
 
 Direct-loss (N1) evidence sets `likely_non_compliant` with the reason
@@ -96,8 +96,8 @@ Applied in order; the first match wins.
   post-planting`, `pixel_statistics`/`pixel statistics`, `control quality`,
   `baseline reliability`, `heavily repaired`/`geometry repairs`, `placebo is
   unavailable`/`placebo statistics are missing`, `rainfall-confounded`/
-  `rain-confounded`/`rain confounding`, `area discrepancy`, `mixed or
-  insufficient evidence`.
+  `rain-confounded`/`rain confounding`/`rainfall could not be assessed`,
+  `area discrepancy`, `mixed or insufficient evidence`.
 - **Review:** `persistent vegetation loss`, `built-up encroachment`/
   `built_up_like`, `vegetation loss`, `decline`, `disturbance`, `encroachment`,
   `change area ... exceeds threshold`.
