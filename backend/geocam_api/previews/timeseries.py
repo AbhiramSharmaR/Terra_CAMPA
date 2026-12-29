@@ -12,18 +12,13 @@ import csv
 from pathlib import Path
 from typing import Any
 
+from ..analysis_selection import select_newest_analysis
 from ..jobs.artifact_index import artifact_id_for
 from .models import TimeseriesColumn, TimeseriesPoint, TimeseriesResponse
 
 
 def analysis_dir(workspace: str | Path) -> Path | None:
-    root = Path(workspace) / "analysis"
-    if not root.is_dir():
-        return None
-    candidates = [p.parent.parent for p in root.glob("*/series/annual_summary.csv")]
-    if not candidates:
-        return None
-    return sorted(candidates, key=lambda p: p.stat().st_mtime)[-1]
+    return select_newest_analysis(workspace)
 
 
 def _read_csv(path: Path) -> list[dict[str, Any]]:

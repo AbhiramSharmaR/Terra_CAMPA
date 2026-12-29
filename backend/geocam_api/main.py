@@ -37,6 +37,7 @@ from fastapi.responses import Response
 
 from . import __version__
 from . import settings
+from .analysis_selection import select_newest_analysis
 from .jobs import (
     RunQueue,
     RunStore,
@@ -745,16 +746,15 @@ def _read_verdict(workspace: str) -> VerdictInfo | None:
     """Read the verdict, preferring the full analysis verdict.json."""
 
     payload: dict[str, Any] | None = None
-    analysis_root = Path(workspace) / "analysis"
-    if analysis_root.is_dir():
-        for verdict_path in sorted(analysis_root.glob("*/verdict/verdict.json")):
-            try:
-                candidate = json.loads(verdict_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if isinstance(candidate, dict):
-                payload = candidate
-                break
+    analysis = select_newest_analysis(workspace)
+    if analysis is not None:
+        verdict_path = analysis / "verdict" / "verdict.json"
+        try:
+            candidate = json.loads(verdict_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            candidate = None
+        if isinstance(candidate, dict):
+            payload = candidate
     if payload is None:
         audit_path = Path(workspace) / "audit_result.json"
         if audit_path.is_file():
@@ -786,19 +786,18 @@ def get_verdict(run_id: str, request: Request) -> dict[str, Any]:
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
     workspace = Path(run.workspace)
-    analysis_root = workspace / "analysis"
     source_path: str | None = None
     payload: dict[str, Any] | None = None
-    if analysis_root.is_dir():
-        for verdict_path in sorted(analysis_root.glob("*/verdict/verdict.json")):
-            try:
-                candidate = json.loads(verdict_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if isinstance(candidate, dict):
-                payload = candidate
-                source_path = verdict_path.relative_to(workspace).as_posix()
-                break
+    analysis = select_newest_analysis(workspace)
+    if analysis is not None:
+        verdict_path = analysis / "verdict" / "verdict.json"
+        try:
+            candidate = json.loads(verdict_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            candidate = None
+        if isinstance(candidate, dict):
+            payload = candidate
+            source_path = verdict_path.relative_to(workspace).as_posix()
     if payload is None:
         return {"run_id": run_id, "available": False, "reason": "this run produced no verdict.json"}
     return {

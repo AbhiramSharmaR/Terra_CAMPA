@@ -701,10 +701,15 @@ Code: `charts.render_trajectory_chart`, `charts.make_trajectory_chart`,
 python -m src.audit.inspect_analysis data/audit/<plot_id>
 ```
 
-Selects the newest analysis manifest by `generated_utc`, verifies all file
-hashes, checks series sort order and scene references, and prints baseline,
-control and annual tables. Exit codes: `0` consistent, `1` inconsistency, `2`
-no usable analysis. It never uses the network.
+Selects the newest analysis manifest by `generated_utc` via the shared
+`select_newest_analysis` helper (the same helper used by the GeoCAM API, job
+store, report composer and previews), verifies all file hashes, checks series
+sort order and scene references, and prints baseline, control and annual
+tables. Fallback for a missing timestamp: a missing/unreadable manifest or a
+missing, blank or non-string `generated_utc` is treated as untimestamped and
+sorts before every timestamped analysis; among untimestamped analyses the
+lexicographically greatest directory name wins. Exit codes: `0` consistent,
+`1` inconsistency, `2` no usable analysis. It never uses the network.
 
 ## 2.21 Phase 2 failure policy and limitations
 

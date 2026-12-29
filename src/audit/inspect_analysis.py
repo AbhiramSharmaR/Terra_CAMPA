@@ -16,44 +16,21 @@ from .cache import PlotPaths, read_json
 from .build_series import ANALYSIS_MANIFEST, verify_analysis_manifest
 from .inputs import verify_lightweight_inputs, verify_scene_inputs
 from .schemas import COVER_COLUMNS, COVER_STATES, DID_COLUMNS
+from backend.geocam_api.analysis_selection import select_newest_analysis
 
 
 def _load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _analysis_dirs(plot_dir: Path) -> list[Path]:
-    base = plot_dir / "analysis"
-    if not base.is_dir():
-        return []
-    return sorted(
-        [path for path in base.iterdir() if (path / ANALYSIS_MANIFEST).is_file()],
-        key=lambda path: path.name,
-    )
-
-
 def _newest_analysis(plot_dir: Path) -> Path | None:
-    """Return the newest complete analysis, or the newest manifest-bearing one.
+    """Return the newest analysis directory using the shared selection helper.
 
-    Phase 2 and Phase 3 directories only differ by the fields in their
-    manifest, so both remain readable.  A complete directory is one whose output
-    hashes verify; if none verify, the newest manifest-bearing directory is
-    returned so the inspector can report the exact inconsistency.
+    The helper picks the manifest ``generated_utc`` maximum and defines the
+    missing-timestamp fallback; the inspector verifies hashes afterwards and
+    reports an inconsistency if the selected directory is tampered/incomplete.
     """
-    candidates = []
-    for folder in _analysis_dirs(plot_dir):
-        try:
-            manifest = _load_json(folder / ANALYSIS_MANIFEST)
-        except Exception:
-            continue
-        candidates.append((str(manifest.get("generated_utc", "")), folder.name, folder))
-    if not candidates:
-        return None
-    candidates.sort(reverse=True)
-    for _, _, folder in candidates:
-        if not verify_analysis_manifest(folder):
-            return folder
-    return candidates[0][2]
+    return select_newest_analysis(plot_dir)
 
 
 def _rows(path: Path) -> list[dict[str, Any]]:
@@ -603,7 +580,7 @@ def inspect_analysis(plot_dir: str | Path) -> int:
         print("Error: plot directory not found: %s" % folder, file=sys.stderr)
         return 2
     analysis_dir = _newest_analysis(folder)
-    if analysis_dir is None:
+    if analysis_dir is None or not (analysis_dir / ANALYSIS_MANIFEST).is_file():
         print("Error: no complete analysis manifest under %s." % folder, file=sys.stderr)
         return 2
     problems = verify_analysis_manifest(analysis_dir)

@@ -327,7 +327,10 @@ evidence, not a verdict.
 The manifest also records `phase`, `inputs_digest`, `input_hashes` and
 `scene_files`. A changed input selects a new analysis key, and an existing
 folder is only reused when every output hash, lightweight input hash and used
-scene hash still match.
+scene hash still match. When several `analysis/<analysis_key>/` directories
+exist, `inspect_analysis` and the GeoCAM readers select the newest by manifest
+`generated_utc` (via one shared helper); missing timestamps sort oldest and
+ties use the lexicographically greatest directory name.
 
 ### Phase 3 configuration
 

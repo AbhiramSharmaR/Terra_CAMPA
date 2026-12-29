@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ..analysis_selection import select_newest_analysis
 from .models import (
     ArtifactIndex,
     Job,
@@ -246,16 +247,15 @@ def _read_verdict(workspace: str) -> VerdictInfo | None:
     """Read the verdict, preferring the full analysis verdict.json."""
 
     payload: dict[str, Any] | None = None
-    analysis_root = Path(workspace) / "analysis"
-    if analysis_root.is_dir():
-        for verdict_path in sorted(analysis_root.glob("*/verdict/verdict.json")):
-            try:
-                candidate = json.loads(verdict_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if isinstance(candidate, dict):
-                payload = candidate
-                break
+    analysis = select_newest_analysis(workspace)
+    if analysis is not None:
+        verdict_path = analysis / "verdict" / "verdict.json"
+        try:
+            candidate = json.loads(verdict_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            candidate = None
+        if isinstance(candidate, dict):
+            payload = candidate
     if payload is None:
         audit_path = Path(workspace) / "audit_result.json"
         if audit_path.is_file():

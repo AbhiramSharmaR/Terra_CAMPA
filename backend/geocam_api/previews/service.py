@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 import rasterio
 
+from ..analysis_selection import select_newest_analysis
 from ..jobs.artifact_index import artifact_id_for
 from ..rasters import S2_BAND_ORDER, scene_date_from_name
 from .models import (
@@ -376,11 +377,15 @@ def build_previews(
         warnings.append("site stretch could not be computed: %s" % exc)
         stretch = {"bands": {}, "source_hashes": {}}
 
-    # Analysis output rasters.
+    # Analysis output rasters (only the newest selected analysis directory).
+    selected_analysis = select_newest_analysis(workspace_path)
     for path in sorted(workspace_path.rglob("*.tif")):
         relative = path.relative_to(workspace_path)
         if relative.parts and relative.parts[0] in {"cache", "previews"}:
             continue
+        if relative.parts and relative.parts[0] == "analysis":
+            if selected_analysis is None or relative.parts[1:2] != (selected_analysis.name,):
+                continue
         try:
             records.extend(
                 _render_output_raster(

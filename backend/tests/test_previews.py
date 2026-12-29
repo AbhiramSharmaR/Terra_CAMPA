@@ -121,6 +121,26 @@ def test_preview_corners_match_independent_pyproj(tmp_path: Path) -> None:
         assert got[1] == pytest.approx(want[1], abs=1e-4)
 
 
+def test_build_previews_uses_newest_analysis(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path)
+    old_dir = workspace / "analysis" / "aaa0000000000000"
+    new_dir = workspace / "analysis" / "zzz0000000000000"
+    _write_index_raster(old_dir / "baseline" / "baseline_features.tif")
+    _write_index_raster(new_dir / "baseline" / "baseline_features.tif")
+    (old_dir / "analysis_manifest.json").write_text(
+        json.dumps({"generated_utc": "2026-01-01T00:00:00Z"}), encoding="utf-8"
+    )
+    (new_dir / "analysis_manifest.json").write_text(
+        json.dumps({"generated_utc": "2026-02-01T00:00:00Z"}), encoding="utf-8"
+    )
+    index = build_previews(
+        run_id="01RUN", site_id="SITE", workspace=workspace,
+        source_dir=tmp_path / "src", cache_root=tmp_path / "cache_root",
+    )
+    outputs = [p.source_path for p in index.previews if p.role == "output"]
+    assert outputs == ["analysis/zzz0000000000000/baseline/baseline_features.tif"]
+
+
 def test_nodata_becomes_transparent(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
     _write_index_raster(workspace / "analysis" / "k" / "baseline" / "baseline_features.tif", nodata_corner=True)

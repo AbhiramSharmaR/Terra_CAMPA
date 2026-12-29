@@ -16,6 +16,7 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from ..analysis_selection import select_newest_analysis
 from ..jobs.artifact_index import all_artifacts
 from ..previews import (
     build_candidates,
@@ -56,12 +57,11 @@ def _data_url(path: Path) -> str | None:
 
 
 def _find_verdict(workspace: Path) -> dict[str, Any] | None:
-    analysis = workspace / "analysis"
-    if analysis.is_dir():
-        for path in sorted(analysis.glob("*/verdict/verdict.json")):
-            payload = _read_json(path)
-            if isinstance(payload, dict):
-                return payload
+    analysis = select_newest_analysis(workspace)
+    if analysis is not None:
+        payload = _read_json(analysis / "verdict" / "verdict.json")
+        if isinstance(payload, dict):
+            return payload
     audit = _read_json(workspace / "audit_result.json")
     if isinstance(audit, dict) and isinstance(audit.get("verdict"), dict):
         return audit["verdict"]

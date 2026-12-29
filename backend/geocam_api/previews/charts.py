@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+from ..analysis_selection import select_newest_analysis
 from .models import ChartRecord, ChartsResponse
 
 _DESCRIPTIONS = {
@@ -43,11 +44,16 @@ def _chart_id(run_id: str, relative: str) -> str:
 
 def build_charts(run_id: str, workspace: str | Path) -> ChartsResponse:
     ws = Path(workspace)
-    search_roots = [ws / "analysis", ws / "bundles"]
+    search_roots: list[Path] = []
+    analysis = select_newest_analysis(ws)
+    if analysis is not None and (analysis / "charts").is_dir():
+        search_roots.append(analysis)
+    bundles_root = ws / "bundles"
+    if bundles_root.is_dir():
+        search_roots.append(bundles_root)
     files: list[Path] = []
     for root in search_roots:
-        if root.is_dir():
-            files.extend(sorted(root.rglob("charts/*.png")))
+        files.extend(sorted(root.rglob("charts/*.png")))
     if not files:
         return ChartsResponse(
             run_id=run_id,
